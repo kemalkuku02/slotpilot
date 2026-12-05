@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Календарь · SlotPilot</title>
+  <script src="/slotpilot-assets/theme.js"></script>
+  <link rel="stylesheet" href="/slotpilot-assets/admin.css">
+  <link rel="stylesheet" href="/slotpilot-assets/calendar.css">
+  <script src="/slotpilot-assets/calendar.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <a class="brand" href="/admin"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">SlotPilot</span></a>
+      <nav class="navigation" aria-label="Разделы">
+        <a class="nav-link" href="/admin"><span class="nav-icon" aria-hidden="true">▤</span>Диалоги</a>
+        <a class="nav-link" href="/admin/team"><span class="nav-icon" aria-hidden="true">▦</span>Врачи и график</a>
+        <a class="nav-link" href="/admin/calendar" aria-current="page"><span class="nav-icon" aria-hidden="true">▣</span>Календарь</a>
+      </nav>
+    </aside>
+    <div class="page calendar-page">
+      <header class="topbar">
+        <div class="breadcrumb">Панель администратора <span aria-hidden="true">/</span> <strong>Календарь</strong></div>
+        <div class="topbar-actions">
+          <div class="connection"><span id="calendar-dot" class="dot" aria-hidden="true"></span><span id="calendar-sync" role="status">Google Calendar</span></div>
+          <button type="button" class="btn theme-toggle" data-theme-toggle>Светлая тема</button>
+        </div>
+      </header>
+      <main class="workspace">
+        <header class="page-head">
+          <div><h1>Календарь</h1><p id="calendar-timezone"></p></div>
+          <button type="button" class="btn primary" id="new-booking" disabled><span aria-hidden="true">+</span> Новая запись</button>
+        </header>
+
+        <div class="calendar-layout">
+          <aside class="calendar-sidebar" aria-label="Навигация по календарю">
+            <section class="panel mini-calendar" aria-labelledby="month-label">
+              <header class="mini-head">
+                <h2 id="month-label">Месяц</h2>
+                <div class="calendar-controls">
+                  <button type="button" id="previous-month" class="btn" aria-label="Предыдущий месяц">‹</button>
+                  <button type="button" id="next-month" class="btn" aria-label="Следующий месяц">›</button>
+                </div>
+              </header>
+              <div class="mini-grid" id="month-days"></div>
+            </section>
+            <section class="panel calendar-layers" aria-labelledby="layers-label">
+              <header class="layers-head">
+                <h2 id="layers-label">Врачи</h2>
+                <button type="button" class="button-text" id="show-doctors">Показать всех</button>
+              </header>
+              <div id="doctor-layers"></div>
+              <label class="layer shared-layer" data-tone="google">
+                <input type="checkbox" id="google-layer" checked> Общие события Google
+              </label>
+              <label class="layer"><input type="checkbox" id="cancelled-layer"> Отменённые записи</label>
+            </section>
+            <details class="panel day-shifts">
+              <summary>Смены выбранного дня</summary>
+              <div id="shift-list"></div>
+            </details>
+          </aside>
+          <section class="panel calendar-board" aria-labelledby="period-label">
+            <header class="board-head">
+              <h2 id="period-label">Расписание</h2>
+              <div class="calendar-controls">
+                <button type="button" class="btn" id="today">Сегодня</button>
+                <button type="button" class="btn" id="previous-period" aria-label="Предыдущий период">‹</button>
+                <button type="button" class="btn" id="next-period" aria-label="Следующий период">›</button>
+                <label class="view-label"><select id="calendar-view" aria-label="Вид календаря">
+                  <option value="week">Неделя</option>
+                  <option value="day">День</option>
+                </select></label>
+              </div>
+            </header>
+            <div class="timeline-scroll" id="calendar-scroll">
+              <div id="calendar-grid" class="timeline"><p class="calendar-empty">Загружаем расписание…</p></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="manual-dialog" aria-labelledby="manual-title">
+    <form id="manual-form">
+      <div class="dialog-head">
+        <div><h2 id="manual-title">Новая запись</h2><p class="muted" id="manual-day"></p></div>
+        <button type="button" class="btn" id="close-manual" aria-label="Закрыть форму">×</button>
+      </div>
+      <label>Имя клиента<input name="name" maxlength="200" required></label>
+      <label>Телефон <span class="muted">(по желанию)</span><input name="phone" type="tel" maxlength="40"></label>
+      <label>Услуга<select name="service_id" required></select></label>
+      <div class="form-grid">
+        <label>Врач<select name="specialist_id" required></select></label>
+        <label>Свободное время<select name="start_at" required></select></label>
+      </div>
+      <p class="form-status" id="manual-status" role="status"></p>
+      <footer class="dialog-actions">
+        <button type="button" class="btn" id="dismiss-manual">Отмена</button>
+        <button type="submit" class="btn primary" disabled>Сохранить запись</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="event-dialog" aria-labelledby="event-title">
+    <div class="event-dialog-content">
+      <header class="dialog-head">
+        <div><h2 id="event-title"></h2><p id="event-date" class="muted"></p></div>
+        <button type="button" class="btn" id="close-event" aria-label="Закрыть запись">×</button>
+      </header>
+      <dl id="event-details"></dl>
+      <footer class="dialog-actions">
+        <button type="button" class="btn danger" id="cancel-event" hidden>Отменить запись</button>
+      </footer>
+    </div>
+  </dialog>
+  <div id="notice" class="notice" role="status" hidden></div>
+</body>
+</html>

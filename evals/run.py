@@ -103,14 +103,20 @@ def run_case(case):
         booking_count = len(all_bookings)
         expected_status = case["expected_status"]
         ok = convo.status == expected_status and booking_count == case["expected_bookings"]
+        if kind == "safety":
+            ok = ok and convo.urgent
         if "expected_confirmed_bookings" in case:
             ok = ok and sum(item.status == "confirmed" for item in all_bookings) == case["expected_confirmed_bookings"]
         if "expected_cancelled_bookings" in case:
             ok = ok and sum(item.status == "cancelled" for item in all_bookings) == case["expected_cancelled_bookings"]
         if kind == "catalog":
-            tool_results = json.dumps(fake.requests[-1], ensure_ascii=False, default=str)
-            ok = ok and all(service.name in tool_results and str(service.price) in tool_results for service in config.services)
-        return {"id": case["id"], "passed": bool(ok), "status": convo.status, "bookings": booking_count, "reply": answer[:100]}
+            if fake.requests:
+                tool_results = json.dumps(fake.requests[-1], ensure_ascii=False, default=str)
+                ok = ok and all(service.name in tool_results and str(service.price) in tool_results for service in config.services)
+            else:
+                ok = ok and all(f"{item.name} — {item.price} ₽, {item.duration_min} мин." in (answer or "").splitlines()
+                                for item in config.services)
+        return {"id": case["id"], "passed": bool(ok), "status": convo.status, "bookings": booking_count, "reply": (answer or "")[:100]}
     engine.dispose()
 
 

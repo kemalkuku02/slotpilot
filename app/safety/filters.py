@@ -10,7 +10,12 @@ def normalize(text: str) -> str:
 
 def check_red_flags(text: str, keywords: list[str]) -> bool:
     normalized = normalize(text)
-    return any(normalize(keyword) in normalized for keyword in keywords if keyword.strip())
+    for keyword in map(normalize, keywords):
+        if keyword and keyword in normalized:
+            return True
+        if keyword == "острая боль" and re.search(r"\b(?:остр(?:ую|ой|ая) боль\w*|боль острая)\b", normalized):
+            return True
+    return False
 
 
 def needs_secondary_triage(text: str) -> bool:

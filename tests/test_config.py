@@ -12,8 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_clinic_and_barbershop_configs_load():
     clinic = load_config(ROOT / "configs" / "clinic.yaml")
     barber = load_config(ROOT / "configs" / "barbershop.yaml")
-    assert len(clinic.services) == 3
-    assert clinic.specialists[0].id == "smirnova"
+    assert len(clinic.services) == 18
+    assert len(clinic.specialists) == 8
+    assert {"smirnova", "volkov"} <= {doctor.id for doctor in clinic.specialists}
+    assert {"face_cleaning", "caries", "hygiene"} <= {service.id for service in clinic.services}
     assert len(barber.services) == 2
 
 

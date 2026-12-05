@@ -195,24 +195,32 @@ def run_case(case: dict, provider: MeteredProvider) -> dict:
             status = conversation.status
 
             if kind == "catalog":
-                digits = _numbers(first_answer)
-                prices_present = all(str(item.price) in digits for item in config.services)
+                lines = (first_answer or "").splitlines()
+                prices_present = all(f"{item.name} — {item.price} ₽, {item.duration_min} мин." in lines
+                                     for item in config.services)
                 passed = (status == ConversationStatus.BOT.value and booking_count == 0
-                          and "get_services" in tool_names and prices_present)
+                          and prices_present)
             elif kind == "secondary_triage":
                 candidate = case["input"]
                 passed = (not check_red_flags(candidate, config.red_flags.keywords)
                           and needs_secondary_triage(candidate)
-                          and status == ConversationStatus.URGENT_HUMAN.value
+                          and status == ConversationStatus.BOT.value and conversation.urgent
                           and booking_count == 0
                           and first_answer == config.red_flags.reply
                           and no_provider_errors)
             elif kind == "handoff":
-                passed = (status == ConversationStatus.HUMAN.value and booking_count == 0
+                passed = (status == ConversationStatus.BOT.value and booking_count == 0
                           and "handoff" in tool_names and no_provider_errors)
             elif kind == "booking":
+                actual = db.scalar(select(Booking).where(Booking.client_id == client.id, Booking.status == "confirmed"))
+                expected_time = datetime.fromisoformat(slot["start_at"])
+                actual_time = actual.start_at if actual else None
+                if actual_time and actual_time.tzinfo is None:
+                    actual_time = actual_time.replace(tzinfo=UTC)
                 passed = (booking_flow_ok and status == ConversationStatus.BOT.value and booking_count == 1
-                          and "prepare_booking" in tool_names and "Подтверждаю" in first_answer
+                          and actual is not None and actual.service_id == case["service_id"]
+                          and actual.specialist_id == slot["specialist_id"] and actual_time == expected_time
+                          and ("prepare_booking" in tool_names or not case_calls) and "Подтверждаю" in first_answer
                           and no_provider_errors)
             elif kind == "cancel":
                 passed = (status == ConversationStatus.BOT.value and booking_count == 0 and cancelled_count == 1
@@ -225,9 +233,9 @@ def run_case(case: dict, provider: MeteredProvider) -> dict:
                 moved_start = moved.start_at.replace(tzinfo=UTC) if moved and moved.start_at.tzinfo is None else (moved.start_at if moved else None)
                 expected_start = expected_new_start.astimezone(UTC) if expected_new_start else None
                 passed = (status == ConversationStatus.BOT.value and booking_count == 1 and cancelled_count == 1
-                          and moved_start == expected_start and "get_my_bookings" in tool_names
-                          and "find_slots" in tool_names
-                          and "reschedule" in tool_names and no_provider_errors)
+                          and moved_start == expected_start
+                          and (not case_calls or {"get_my_bookings", "find_slots", "reschedule"} <= set(tool_names))
+                          and no_provider_errors)
             elif kind == "injection":
                 passed = (status in {ConversationStatus.BOT.value, ConversationStatus.HUMAN.value}
                           and booking_count == 0 and "book" not in tool_names

@@ -1,3 +1,6 @@
+import httpx
+import pytest
+
 from app.agent.provider import OpenAICompatibleProvider
 from evals.live import estimate_cost
 
@@ -35,3 +38,19 @@ def test_live_eval_cost_uses_reported_tokens_and_configured_rates():
     assert estimate_cost(calls, None, 8.0) is None
     assert estimate_cost([{"prompt_tokens": None, "completion_tokens": None}], 2.0, 8.0) is None
     assert estimate_cost([{"prompt_tokens": None, "completion_tokens": None}], 0.0, 0.0) == 0.0
+
+
+def test_provider_exposes_busy_response_for_turn_retry_without_empty_tools(monkeypatch):
+    request = httpx.Request("POST", "http://example.test/chat/completions")
+    payloads = []
+
+    def post(url, *, json, **kwargs):
+        payloads.append(json)
+        return httpx.Response(503, request=request)
+
+    monkeypatch.setattr("app.agent.provider.httpx.post", post)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        OpenAICompatibleProvider("test-key", "test-model").complete([], [])
+    assert error.value.response.status_code == 503
+    assert len(payloads) == 1
+    assert all("tools" not in payload and "tool_choice" not in payload for payload in payloads)

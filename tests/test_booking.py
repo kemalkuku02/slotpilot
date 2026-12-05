@@ -73,6 +73,19 @@ def test_find_slots_respects_inclusive_local_time_window(db, config):
     assert max(starts) == time(11)
 
 
+def test_slot_limit_returns_earliest_across_all_doctors(db, config):
+    day = future_date()
+    value = config.model_dump()
+    value["specialists"].append({
+        "id": "early", "name": "Early doctor",
+        "schedule": {day.weekday(): [{"start": "08:00", "end": "09:00"}]},
+    })
+    value["services"][0]["specialist_ids"].append("early")
+    result = find_slots(db, BusinessConfig.model_validate(value), "service", day, day, limit=1)
+    assert result[0]["specialist_id"] == "early"
+    assert datetime.fromisoformat(result[0]["local_start"]).hour == 8
+
+
 def test_find_slots_includes_exact_start_and_end_of_work_interval(db, config):
     day = future_date()
 

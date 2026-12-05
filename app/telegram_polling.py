@@ -15,14 +15,15 @@ async def main():
     bot = Bot(token=token)
     dispatcher = Dispatcher()
 
-    @dispatcher.message(F.text)
+    @dispatcher.message(F.chat.type == "private", F.text)
     async def on_text(message: Message):
         def process():
             with SessionLocal() as db:
                 _, reply = _receive(db, "telegram", str(message.from_user.id), message.text)
                 return reply
         reply = await asyncio.to_thread(process)
-        await message.answer(reply)
+        if reply:
+            await message.answer(reply)
 
     await dispatcher.start_polling(bot)
 

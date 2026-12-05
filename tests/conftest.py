@@ -14,7 +14,7 @@ def config():
         "business_name": "Test Studio", "timezone": "UTC", "slot_step_min": 15, "minimum_lead_min": 0,
         "specialists": [{"id": "one", "name": "Specialist", "schedule": {i: [{"start": "10:00", "end": "12:00"}] for i in range(7)}}],
         "services": [{"id": "service", "name": "Service", "price": 1000, "duration_min": 30, "specialist_ids": ["one"]}],
-        "red_flags": {"keywords": ["острая боль", "аллергия"], "reply": "Передал администратору."},
+        "red_flags": {"keywords": ["острая боль", "аллергия"], "reply": "Пожалуйста, свяжитесь с администратором."},
     })
 
 

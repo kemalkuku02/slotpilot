@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -39,6 +39,9 @@ class Conversation(Base):
     client_id: Mapped[int] = mapped_column(ForeignKey("clients.id"), index=True)
     channel: Mapped[str] = mapped_column(String(32), default="web")
     status: Mapped[str] = mapped_column(String(32), default=ConversationStatus.BOT.value, index=True)
+    urgent: Mapped[bool] = mapped_column(default=False, server_default=false())
+    memory: Mapped[str | None] = mapped_column(Text)
+    memory_through_id: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     client: Mapped[Client] = relationship(back_populates="conversations")
@@ -113,3 +116,22 @@ class CalendarOutbox(Base):
     last_error: Mapped[str | None] = mapped_column(String(100))
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GoogleBusyBlock(Base):
+    __tablename__ = "google_busy_blocks"
+    __table_args__ = (Index("ix_google_busy_range", "calendar_key", "start_at", "end_at"),)
+
+    calendar_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    specialist_id: Mapped[str | None] = mapped_column(String(80))
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class GoogleSyncState(Base):
+    __tablename__ = "google_sync_state"
+
+    calendar_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

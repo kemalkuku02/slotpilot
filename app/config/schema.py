@@ -58,6 +58,12 @@ class BusinessConfig(BaseModel):
     red_flags: RedFlags
     qualification_questions: list[str] = Field(default_factory=list)
     tone: str = "Доброжелательно, кратко и по делу."
+    # New dynamic pricing settings
+    dynamic_pricing_enabled: bool = Field(default=False)
+    price_increase_percent: int = Field(default=0, ge=0, le=100)
+    # Notification configuration
+    notification_email_from: str | None = None
+    notification_slack_webhook_url: str | None = None
 
     @model_validator(mode="after")
     def check_references_and_uniqueness(self):
@@ -74,4 +80,7 @@ class BusinessConfig(BaseModel):
             missing = set(service.specialist_ids) - known
             if missing:
                 raise ValueError(f"service {service.id}: unknown specialists {sorted(missing)}")
+        # Validate dynamic pricing configuration
+        if self.dynamic_pricing_enabled and self.price_increase_percent == 0:
+            raise ValueError("price_increase_percent must be > 0 when dynamic pricing is enabled")
         return self

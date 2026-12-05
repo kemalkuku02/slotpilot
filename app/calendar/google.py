@@ -71,3 +71,19 @@ class GoogleCalendar(CalendarProvider):
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code not in {404, 410}:
                 raise
+
+    def list_events(self, start: datetime, end: datetime) -> list[dict]:
+        params = {
+            "timeMin": start.isoformat(), "timeMax": end.isoformat(), "singleEvents": "true",
+            "showDeleted": "false", "maxResults": 2500,
+            "fields": "nextPageToken,timeZone,items(id,summary,start,end,status,transparency,extendedProperties/private)",
+        }
+        events = []
+        while True:
+            page = self._request("GET", "", params=params)
+            for event in page.get("items", []):
+                events.append({**event, "calendarTimeZone": page.get("timeZone")})
+            token = page.get("nextPageToken")
+            if not token:
+                return events
+            params["pageToken"] = token

@@ -142,6 +142,7 @@ def test_google_oauth_refresh_token_is_cached_until_expiry(monkeypatch):
 def test_google_create_event_uses_stable_id_and_calendar_payload(monkeypatch):
     import app.calendar.google as google
 
+    monkeypatch.delenv("GOOGLE_REFRESH_TOKEN", raising=False)
     calendar = GoogleCalendar(calendar_id="owner+shared@example.com", access_token="test-token")
     captured = {}
 

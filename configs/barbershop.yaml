@@ -26,5 +26,5 @@ services:
     specialist_ids: [alex]
 red_flags:
   keywords: ["плохо себя чувствую", "аллергия", "кровотечение"]
-  reply: "Передал сообщение администратору, он скоро ответит."
+  reply: "Пожалуйста, свяжитесь с администратором."
 qualification_questions: []

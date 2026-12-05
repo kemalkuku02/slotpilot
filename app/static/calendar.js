@@ -1,0 +1,454 @@
+"use strict";
+
+const $ = selector => document.querySelector(selector);
+const form = $("#manual-form");
+const dialog = $("#manual-dialog");
+const formStatus = $("#manual-status");
+const submit = form.querySelector('button[type="submit"]');
+const view = $("#calendar-view");
+const hiddenDoctors = new Set();
+const eventByKey = new Map();
+const monthFormat = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
+let month, positioned;
+const displayDate = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+const weekday = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+const weekNames = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+const fields = Object.fromEntries([...form.querySelectorAll("[name]")].map(input => [input.name, input]));
+let state, selected, monday, localDate, localTime;
+let weekRequest = 0;
+let slotRequest = 0;
+let formDate;
+let saving = false;
+let noticeTimer;
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[char]);
+}
+
+function dateOf(isoDay) {
+  return new Date(isoDay + "T00:00:00Z");
+}
+
+function shiftDay(day, offset) {
+  const date = dateOf(day);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function weekdayIndex(day) {
+  return (dateOf(day).getUTCDay() + 6) % 7;
+}
+
+function notify(text, error = false) {
+  const box = $("#notice");
+  box.textContent = text;
+  box.classList.toggle("error", error);
+  box.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { box.hidden = true; }, 4400);
+}
+
+async function request(path, options) {
+  const response = await fetch(path, options);
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Ошибка " + response.status);
+  return body;
+}
+
+function selectOptions(element, options) {
+  const old = element.value;
+  element.replaceChildren(...options.map(([value, name]) => new Option(name, value)));
+  if (options.some(([value]) => value === old)) element.value = old;
+}
+
+function doctorName(id) {
+  if (!id) return "Все врачи";
+  return state.specialists.find(doctor => doctor.id === id)?.name || id;
+}
+
+function timePosition(value, day) {
+  const instant = new Date(value);
+  const localDay = localDate.format(instant);
+  if (localDay < day) return 0;
+  if (localDay > day) return 1440;
+  const [hours, minutes] = localTime.format(instant).split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+function minuteLabel(value) {
+  return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
+}
+
+function tone(id) {
+  if (!id) return "google";
+  const hash = Array.from(id).reduce((sum, char) => (sum * 31 + char.codePointAt(0)) >>> 0, 0);
+  return String(hash % 6);
+}
+
+function showRow(row) {
+  return row.specialist_id ? !hiddenDoctors.has(row.specialist_id) : $("#google-layer").checked;
+}
+
+function renderMonth() {
+  $("#month-label").textContent = monthFormat.format(dateOf(month));
+  const first = shiftDay(month, -weekdayIndex(month));
+  const days = weekNames.map(name => '<span class="mini-weekday">' + name + '</span>');
+  for (let offset = 0; offset < 42; offset++) {
+    const day = shiftDay(first, offset);
+    const classes = ["mini-day"];
+    if (day.slice(0, 7) !== month.slice(0, 7)) classes.push("outside");
+    if (day === state.today) classes.push("is-today");
+    days.push(`<button type="button" class="${classes.join(" ")}" data-day="${day}"
+      aria-label="${esc(weekday.format(dateOf(day)))}" aria-pressed="${day === selected}">${dateOf(day).getUTCDate()}</button>`);
+  }
+  replaceContent($("#month-days"), days.join(""));
+}
+
+function replaceContent(element, html, focusAttribute = "data-day") {
+  if (element.innerHTML === html || element.renderedHTML === html) return;
+  const active = document.activeElement;
+  const key = element.contains(active) && active.getAttribute(focusAttribute);
+  element.innerHTML = html;
+  element.renderedHTML = html;
+  if (key) {
+    [...element.querySelectorAll("[" + focusAttribute + "]")]
+      .find(node => node.getAttribute(focusAttribute) === key)?.focus({ preventScroll: true });
+  }
+}
+
+function renderLayers() {
+  const ids = new Set(state.specialists.map(row => row.id));
+  const doctors = [...state.specialists];
+  for (const row of state.bookings) {
+    if (!ids.has(row.specialist_id)) {
+      ids.add(row.specialist_id);
+      doctors.push({ id: row.specialist_id, name: row.specialist_id });
+    }
+  }
+  const html = doctors.map(doctor => `<label class="layer" data-tone="${tone(doctor.id)}">
+    <input type="checkbox" data-doctor="${esc(doctor.id)}" ${hiddenDoctors.has(doctor.id) ? "" : "checked"}>
+    ${esc(doctor.name)}</label>`).join("");
+  replaceContent($("#doctor-layers"), html || '<p class="muted">Врачи ещё не добавлены.</p>', "data-doctor");
+  $("#show-doctors").disabled = !hiddenDoctors.size;
+  const shifts = state.specialists.filter(doctor => !hiddenDoctors.has(doctor.id)).map(doctor => {
+    const intervals = doctor.schedule[weekdayIndex(selected)] || [];
+    const hours = intervals.map(interval => interval.start.slice(0, 5) + "–" + interval.end.slice(0, 5)).join(", ");
+    return '<div>' + esc(doctor.name) + '<small>' + esc(hours || "Выходной") + '</small></div>';
+  }).join("");
+  replaceContent($("#shift-list"), shifts || '<p class="muted">Нет выбранных врачей.</p>');
+}
+
+function calendarDays() {
+  return view.value === "day" ? [selected] : weekNames.map((_, offset) => shiftDay(monday, offset));
+}
+
+function visibleEventsForDay(day) {
+  const local = state.bookings.filter(row => row.status !== "cancelled");
+  const rows = [...($("#cancelled-layer").checked ? state.bookings : local), ...state.google_busy];
+  return rows.filter(row => {
+    const end = new Date(new Date(row.end_at).valueOf() - 1);
+    return showRow(row) && localDate.format(new Date(row.start_at)) <= day && localDate.format(end) >= day;
+  }).map(row => {
+    const start = timePosition(row.start_at, day);
+    const end = timePosition(row.end_at, day);
+    const imported = Object.hasOwn(row, "title");
+    const conflict = imported && local.some(booking => (
+      (!row.specialist_id || row.specialist_id === booking.specialist_id) &&
+      new Date(booking.start_at) < new Date(row.end_at) && new Date(booking.end_at) > new Date(row.start_at)
+    ));
+    const key = (imported ? "g:" : "b:") + row.id + ":" + day;
+    const event = { row, start, end: Math.max(start + 1, end), imported, conflict, day, key };
+    eventByKey.set(key, event);
+    return event;
+  }).sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
+function eventCard(event, position = "") {
+  const { row, start, end, imported, conflict, key } = event;
+  const title = imported ? row.title : row.client;
+  const hours = minuteLabel(start) + "–" + minuteLabel(end);
+  const label = title + ", " + hours + ", " + doctorName(row.specialist_id);
+  return `<button type="button" class="event-card ${end - start < 43 ? "short" : ""} ${conflict ? "conflict" : ""} ${row.status === "cancelled" ? "cancelled" : ""}"
+    data-event="${esc(key)}" data-tone="${tone(row.specialist_id)}" ${position}
+    aria-label="${esc(label)}" title="${esc(label)}"><strong>${esc(title)}</strong><small>${hours}</small></button>`;
+}
+
+function timedCards(events) {
+  const groups = [];
+  let group;
+  for (const event of events) {
+    if (!group || event.start >= group.end) {
+      group = { end: 0, lanes: [], cards: [] };
+      groups.push(group);
+    }
+    const lane = group.lanes.findIndex(end => end <= event.start);
+    const index = lane < 0 ? group.lanes.length : lane;
+    group.lanes[index] = Math.max(event.end, event.start + 24);
+    group.end = Math.max(group.end, group.lanes[index]);
+    group.cards.push({ event, index });
+  }
+  return groups.flatMap(({ cards, lanes }) => cards.map(({ event, index }) => {
+    const top = event.start / 14.4;
+    const height = (event.end - event.start) / 14.4;
+    const width = 100 / lanes.length;
+    return eventCard(event, `style="--top:${top}%;--height:${height}%;--left:calc(${index * width}% + 2px);--width:${width}%"`);
+  })).join("");
+}
+
+function renderTimeline() {
+  const days = calendarDays();
+  eventByKey.clear();
+  const columns = days.map(day => {
+    const events = visibleEventsForDay(day);
+    return { day, allDay: events.filter(event => event.start === 0 && event.end === 1440),
+      timed: events.filter(event => event.start !== 0 || event.end !== 1440) };
+  });
+  const first = dateOf(days[0]);
+  const last = dateOf(days.at(-1));
+  $("#period-label").textContent = days.length === 1 ? weekday.format(first) :
+    displayDate.format(first) + " — " + displayDate.format(last);
+  const grid = $("#calendar-grid");
+  const scroll = $("#calendar-scroll");
+  const scrollTop = scroll.scrollTop;
+  grid.dataset.view = view.value;
+  grid.style.setProperty("--days", days.length);
+  const dayHeaders = days.map(day => `<div class="timeline-day ${day === selected ? "selected" : ""} ${day === state.today ? "today" : ""}">
+    <button type="button" data-day="${day}" aria-label="Открыть день: ${esc(weekday.format(dateOf(day)))}">
+      <span>${weekNames[weekdayIndex(day)]}</span><strong>${dateOf(day).getUTCDate()}</strong>
+    </button></div>`).join("");
+  const allDay = columns.some(column => column.allDay.length) ? `<div class="timeline-row timeline-all-day">
+    <span class="timeline-corner">Весь день</span>${columns.map(column => '<div class="all-day-cell">' +
+      column.allDay.map(event => eventCard(event)).join("") + "</div>").join("")}
+    </div>` : "";
+  const hours = Array.from({ length: 24 }, (_, hour) => '<span class="hour-label">' + minuteLabel(hour * 60) + '</span>').join("");
+  const timelines = columns.map(({ day, timed }) => `<div class="timeline-column ${day === selected ? "selected" : ""} ${weekdayIndex(day) >= 5 ? "weekend" : ""}"
+    aria-label="${esc(weekday.format(dateOf(day)))}">${timedCards(timed)}</div>`).join("");
+  replaceContent(grid, `<div class="timeline-header"><div class="timeline-row">
+      <span class="timeline-corner">Часы</span>${dayHeaders}</div>${allDay}</div>
+    <div class="timeline-row"><div class="timeline-hours" aria-hidden="true">${hours}</div>${timelines}</div>`, "data-event");
+  if (!positioned) {
+    const hourHeight = grid.querySelector(".hour-label").offsetHeight;
+    scroll.scrollTop = 8 * hourHeight;
+    positioned = true;
+  } else {
+    scroll.scrollTop = scrollTop;
+  }
+}
+
+function render() {
+  $("#calendar-timezone").textContent = "Время клиники · " + state.timezone;
+  $("#new-booking").disabled = selected < state.today || !state.services.length;
+  const last = state.google.checked_at ? new Date(state.google.checked_at) : null;
+  const fresh = last && Date.now() - last.valueOf() < 60_000;
+  $("#calendar-dot").classList.toggle("online", !!fresh);
+  $("#calendar-sync").textContent = !state.google.connected ? "Google не подключён" :
+    fresh ? "Google · " + localTime.format(last) : "Google · ожидаем обновления";
+  renderMonth();
+  renderLayers();
+  renderTimeline();
+}
+
+async function loadWeek(day, background = false) {
+  const sequence = ++weekRequest;
+  try {
+    if (!day) {
+      const initial = await request("/admin/api/calendar");
+      if (sequence !== weekRequest) return;
+      day = initial.today;
+    }
+    const start = shiftDay(day, -weekdayIndex(day));
+    const data = await request("/admin/api/calendar?start_date=" + start + "&end_date=" + shiftDay(start, 6));
+    if (sequence !== weekRequest) return;
+    if (background && selected && start === monday) day = selected;
+    state = data;
+    selected = day;
+    monday = start;
+    if (!background) month = day.slice(0, 7) + "-01";
+    localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: data.timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+    localTime = new Intl.DateTimeFormat("ru-RU", { timeZone: data.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    render();
+  } catch (error) {
+    if (sequence === weekRequest && !background) {
+      if (!state) $("#calendar-grid").textContent = "Расписание не загрузилось.";
+      notify(error.message, true);
+    }
+  }
+}
+
+function openDay(day) {
+  if (!day) return;
+  const start = shiftDay(day, -weekdayIndex(day));
+  if (state && start === monday) {
+    weekRequest++;
+    selected = day;
+    month = day.slice(0, 7) + "-01";
+    render();
+  } else {
+    loadWeek(day);
+  }
+}
+
+function shiftMonth(offset) {
+  if (!month) return;
+  const date = dateOf(month);
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  month = date.toISOString().slice(0, 10);
+  renderMonth();
+}
+
+function showEvent(key) {
+  const event = eventByKey.get(key);
+  if (!event) return;
+  const { row, start, end, day, imported, conflict } = event;
+  $("#event-title").textContent = imported ? row.title : row.client;
+  $("#event-date").textContent = weekday.format(dateOf(day)) + " · " + minuteLabel(start) + "–" + minuteLabel(end);
+  const details = [["Врач", doctorName(row.specialist_id)]];
+  if (imported) {
+    details.push(["Источник", "Google Calendar"]);
+    if (conflict) details.push(["Внимание", "Время пересекается с записью в SlotPilot"]);
+  } else {
+    const service = state.services.find(item => item.id === row.service_id)?.name || row.service_id;
+    details.push(["Услуга", service], ["Статус", row.status === "cancelled" ? "Отменена" : row.mirrored ? "Синхронизировано с Google" :
+      state.google.connected ? "Ожидает Google" : "Подтверждена"]);
+    if (row.phone) details.push(["Телефон", row.phone]);
+  }
+  $("#event-details").innerHTML = details.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("");
+  const cancel = $("#cancel-event");
+  cancel.hidden = imported || row.status === "cancelled";
+  cancel.dataset.booking = imported ? "" : String(row.id);
+  $("#event-dialog").showModal();
+}
+
+function setFormStatus(message, error = false) {
+  formStatus.textContent = message;
+  formStatus.classList.toggle("error", error);
+}
+
+async function loadSlots() {
+  const sequence = ++slotRequest;
+  const service = fields.service_id.value;
+  const doctor = fields.specialist_id.value;
+  submit.disabled = true;
+  selectOptions(fields.start_at, [["", "Выберите время"]]);
+  fields.start_at.disabled = true;
+  if (!service || !doctor) {
+    setFormStatus("");
+    return;
+  }
+  setFormStatus("Ищем свободное время…");
+  try {
+    const slots = await request("/api/slots", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ service_id: service, specialist_id: doctor, start_date: formDate, end_date: formDate, limit: 1000 }),
+    });
+    if (sequence !== slotRequest || !dialog.open) return;
+    const available = slots;
+    selectOptions(fields.start_at, [["", "Выберите время"], ...available.map(slot => [
+      slot.start_at, localTime.format(new Date(slot.start_at)) + "–" + localTime.format(new Date(slot.end_at)),
+    ])]);
+    fields.start_at.disabled = !available.length;
+    setFormStatus(available.length ? "" : "На этот день у врача нет свободного времени.");
+  } catch (error) {
+    if (sequence === slotRequest) setFormStatus(error.message, true);
+  }
+}
+
+function setFormDoctors(preferredDoctor) {
+  const service = state.services.find(item => item.id === fields.service_id.value);
+  const eligible = state.specialists.filter(item => service?.specialist_ids.includes(item.id));
+  selectOptions(fields.specialist_id, [["", "Выберите врача"], ...eligible.map(item => [item.id, item.name])]);
+  if (eligible.some(item => item.id === preferredDoctor)) fields.specialist_id.value = preferredDoctor;
+  else if (eligible.length === 1) fields.specialist_id.value = eligible[0].id;
+  loadSlots();
+}
+
+$("#new-booking").addEventListener("click", () => {
+  form.reset();
+  formDate = selected;
+  $("#manual-day").textContent = weekday.format(dateOf(formDate));
+  selectOptions(fields.service_id, [["", "Выберите услугу"], ...state.services.map(item => [item.id, item.name + " · " + item.duration_min + " мин"])]);
+  dialog.showModal();
+  setFormDoctors();
+  fields.name.focus();
+});
+fields.service_id.addEventListener("change", () => setFormDoctors());
+fields.specialist_id.addEventListener("change", loadSlots);
+fields.start_at.addEventListener("change", () => { submit.disabled = !fields.start_at.value; });
+$("#close-manual").addEventListener("click", () => { if (!saving) dialog.close(); });
+$("#dismiss-manual").addEventListener("click", () => { if (!saving) dialog.close(); });
+dialog.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (saving) return;
+  const payload = Object.fromEntries(new FormData(form));
+  saving = true;
+  submit.disabled = true;
+  setFormStatus("Сохраняем и проверяем время…");
+  try {
+    await request("/admin/api/calendar/bookings", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+    dialog.close();
+    notify("Запись добавлена.");
+    await loadWeek(formDate);
+  } catch (error) {
+    setFormStatus(error.message, true);
+    submit.disabled = !fields.start_at.value;
+  } finally {
+    saving = false;
+  }
+});
+
+$("#cancel-event").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  const booking = Number(button.dataset.booking);
+  if (!booking || !confirm("Отменить запись? Время снова станет доступно.")) return;
+  button.disabled = true;
+  try {
+    await request("/admin/api/calendar/bookings/" + booking + "/cancel", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmed: true }),
+    });
+    $("#event-dialog").close();
+    notify("Запись отменена.");
+    await loadWeek(selected);
+  } catch (error) {
+    notify(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#close-event").addEventListener("click", () => $("#event-dialog").close());
+$("#calendar-grid").addEventListener("click", event => {
+  const item = event.target.closest("[data-event]");
+  if (item) showEvent(item.dataset.event);
+  else {
+    const heading = event.target.closest("[data-day]");
+    if (heading) {
+      view.value = "day";
+      openDay(heading.dataset.day);
+    }
+  }
+});
+$("#month-days").addEventListener("click", event => openDay(event.target.closest("[data-day]")?.dataset.day));
+$("#previous-month").addEventListener("click", () => shiftMonth(-1));
+$("#next-month").addEventListener("click", () => shiftMonth(1));
+$("#previous-period").addEventListener("click", () => { if (selected) openDay(shiftDay(selected, view.value === "day" ? -1 : -7)); });
+$("#next-period").addEventListener("click", () => { if (selected) openDay(shiftDay(selected, view.value === "day" ? 1 : 7)); });
+$("#today").addEventListener("click", () => { if (state) openDay(state.today); });
+$("#show-doctors").addEventListener("click", () => { if (state) { hiddenDoctors.clear(); render(); } });
+$("#doctor-layers").addEventListener("change", event => {
+  const doctor = event.target.dataset.doctor;
+  if (!doctor) return;
+  if (event.target.checked) hiddenDoctors.delete(doctor);
+  else hiddenDoctors.add(doctor);
+  render();
+});
+$("#google-layer").addEventListener("change", () => { if (state) renderTimeline(); });
+$("#cancelled-layer").addEventListener("change", () => { if (state) renderTimeline(); });
+view.addEventListener("change", () => { if (state) renderTimeline(); });
+if (matchMedia("(max-width: 730px)").matches) view.value = "day";
+loadWeek();
+setInterval(() => { if (selected && !dialog.open && !document.hidden) loadWeek(selected, true); }, 12_000);

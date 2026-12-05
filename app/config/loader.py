@@ -49,6 +49,12 @@ def save_config(config: BusinessConfig, name: str | None = None) -> Path:
         }
         for specialist in config.specialists
     ]
+    # Add dynamic pricing settings
+    data["dynamic_pricing_enabled"] = config.dynamic_pricing_enabled
+    data["price_increase_percent"] = config.price_increase_percent
+    # Notification configuration
+    data["notification_email_from"] = config.notification_email_from
+    data["notification_slack_webhook_url"] = config.notification_slack_webhook_url
     handle = tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", newline="\n", prefix=f".{target.stem}.", suffix=".tmp",
         dir=target.parent, delete=False,

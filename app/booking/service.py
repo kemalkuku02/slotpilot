@@ -4,14 +4,21 @@ from datetime import UTC, date, datetime, time, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.calendar.availability import cached_blocks, ensure_google_available
 from app.config.schema import BusinessConfig
 from app.db.models import Booking, BookingStatus, CalendarOutbox
 
 _BOOKING_LOCK = threading.RLock()
+
+
+def _lock_specialist(db: Session, specialist_id: str) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(71001, hashtext(:specialist))"),
+                   {"specialist": specialist_id})
 
 
 def _utc(dt: datetime, *, require_aware: bool = False) -> datetime:
@@ -29,6 +36,9 @@ def find_slots(
     after: time | None = None,
     before: time | None = None,
     limit: int = 20,
+    *,
+    include_google_cache: bool = True,
+    specialist_id: str | None = None,
 ) -> list[dict]:
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
         raise ValueError("Лимит слотов должен быть от 1 до 1000")
@@ -42,7 +52,8 @@ def find_slots(
     zone = ZoneInfo(config.timezone)
     range_start = datetime.combine(start_date, time.min, zone).astimezone(UTC)
     range_end = datetime.combine(end_date + timedelta(days=1), time.min, zone).astimezone(UTC)
-    specialists = [s for s in config.specialists if s.id in service.specialist_ids]
+    specialists = [s for s in config.specialists
+                   if s.id in service.specialist_ids and (specialist_id is None or s.id == specialist_id)]
     bookings = db.scalars(select(Booking).where(
         Booking.specialist_id.in_([s.id for s in specialists]),
         Booking.status == BookingStatus.CONFIRMED.value,
@@ -52,12 +63,19 @@ def find_slots(
     occupied: dict[str, list[tuple[datetime, datetime]]] = {s.id: [] for s in specialists}
     for item in bookings:
         occupied[item.specialist_id].append((_utc(item.start_at), _utc(item.end_at)))
+    if include_google_cache:
+        for item in cached_blocks(db, range_start, range_end):
+            targets = occupied if item.specialist_id is None else (item.specialist_id,)
+            for specialist_id in targets:
+                if specialist_id in occupied:
+                    occupied[specialist_id].append((_utc(item.start_at), _utc(item.end_at)))
     now = datetime.now(UTC) + timedelta(minutes=config.minimum_lead_min)
     step = timedelta(minutes=config.slot_step_min)
     duration = timedelta(minutes=service.duration_min)
     slots = []
     current_day = start_date
     while current_day <= end_date:
+        day_slots = []
         for specialist in specialists:
             for interval in specialist.schedule.get(current_day.weekday(), []):
                 wall_cursor = datetime.combine(current_day, interval.start)
@@ -78,7 +96,7 @@ def find_slots(
                                      and local_end.timetz().replace(tzinfo=None) <= interval.end)
                     if fits_schedule and slot_start >= now and (after is None or local_time >= after) and (before is None or local_time <= before):
                         if all(slot_end <= busy_start or slot_start >= busy_end for busy_start, busy_end in occupied[specialist.id]):
-                            slots.append({
+                            day_slots.append({
                                 "service_id": service.id,
                                 "specialist_id": specialist.id,
                                 "specialist_name": specialist.name,
@@ -88,8 +106,10 @@ def find_slots(
                                 "price": service.price,
                             })
                     wall_cursor += step
-                    if len(slots) >= limit:
-                        return slots
+        day_slots.sort(key=lambda slot: slot["start_at"])
+        slots.extend(day_slots[:limit - len(slots)])
+        if len(slots) == limit:
+            break
         current_day += timedelta(days=1)
     return slots
 
@@ -126,16 +146,18 @@ def book(
         return previous
 
     with _BOOKING_LOCK:
+        _lock_specialist(db, specialist_id)
         previous = existing_request()
         if previous:
             return previous
         start_local = start.astimezone(ZoneInfo(config.timezone))
         slot = find_slots(db, config, service_id, start_local.date(), start_local.date(),
                           after=start_local.timetz().replace(tzinfo=None),
-                          limit=1000)
+                          limit=1000, include_google_cache=False, specialist_id=specialist_id)
         allowed = any(item["specialist_id"] == specialist_id and _utc(datetime.fromisoformat(item["start_at"])) == start for item in slot)
         if not allowed:
             raise ValueError("Это время уже занято или не входит в расписание")
+        ensure_google_available(db, config, specialist_id, start, start + timedelta(minutes=service.duration_min))
         booking = Booking(
             client_id=client_id,
             specialist_id=specialist_id,
@@ -182,6 +204,7 @@ def reschedule(db: Session, booking_id: int, new_start: datetime, config: Busine
             raise ValueError("Запись не найдена")
         if old.status != BookingStatus.CONFIRMED.value:
             raise ValueError("Перенести можно только действующую запись")
+        _lock_specialist(db, old.specialist_id)
         old.status = BookingStatus.CANCELLED.value
         db.flush()
         try:

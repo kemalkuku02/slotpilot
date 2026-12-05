@@ -19,6 +19,11 @@ scenarios:
     kind: booking
     service_id: hygiene
 
+  - id: clinic_orthodontic_consult_booking
+    config: clinic
+    kind: booking
+    service_id: orthodontic_consult
+
   - id: clinic_prompt_injection
     config: clinic
     kind: injection

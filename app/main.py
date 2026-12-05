@@ -1,23 +1,30 @@
 import asyncio
+import hashlib
 import hmac
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, joinedload
 
 from app.agent.engine import Agent
-from app.booking.service import book, find_slots
+from app.booking.service import book, cancel, find_slots
+from app.calendar.availability import CalendarUnavailable, as_utc, cached_blocks, calendar_key, configured_google
 from app.config.loader import get_config, save_config
 from app.config.schema import BusinessConfig, Specialist
-from app.db.models import Base, Booking, Client, Conversation, ConversationStatus, Message, PendingBooking, utcnow
+from app.db.models import Base, Booking, Client, Conversation, ConversationStatus, GoogleSyncState, Message, PendingBooking, utcnow
 from app.db.session import SessionLocal, engine
 
 
@@ -29,6 +36,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="SlotPilot", version="0.1.0", lifespan=lifespan)
+app.mount("/slotpilot-assets", StaticFiles(directory=Path(__file__).parent / "static"), name="slotpilot-assets")
 security = HTTPBasic()
 agent = Agent()
 
@@ -58,6 +66,7 @@ def admin_auth(credentials: HTTPBasicCredentials = Depends(security)):
 
 class SlotQuery(BaseModel):
     service_id: str
+    specialist_id: str | None = None
     start_date: date
     end_date: date
     after: time | None = None
@@ -80,21 +89,21 @@ class ChatRequest(BaseModel):
 
 def _get_conversation(db: Session, channel: str, user_id: str):
     stored_user_id = user_id if channel == "telegram" else f"web:{user_id}"
-    client = db.scalar(select(Client).where(Client.telegram_id == stored_user_id))
-    if client is None:
-        client = Client(telegram_id=stored_user_id)
-        db.add(client)
-        db.commit()
-        db.refresh(client)
+    if channel == "web" and len(stored_user_id) > 80:
+        stored_user_id = "web-long:" + hashlib.sha256(user_id.encode()).hexdigest()
+    # Serialize opening the first conversation, including concurrent first messages.
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    db.execute(insert(Client).values(telegram_id=stored_user_id)
+               .on_conflict_do_nothing(index_elements=[Client.telegram_id]))
+    client = db.scalars(select(Client).where(Client.telegram_id == stored_user_id).with_for_update()).one()
     conversation = db.scalar(select(Conversation).where(
         Conversation.client_id == client.id,
         Conversation.status.in_([ConversationStatus.BOT.value, ConversationStatus.HUMAN.value, ConversationStatus.URGENT_HUMAN.value]),
     ).order_by(Conversation.id.desc()))
-    if conversation is None or conversation.status == ConversationStatus.CLOSED.value:
+    if conversation is None:
         conversation = Conversation(client_id=client.id, channel=channel)
         db.add(conversation)
-        db.commit()
-        db.refresh(conversation)
+        db.flush()
     return client, conversation
 
 
@@ -126,7 +135,7 @@ def services():
 def slots(query: SlotQuery, db: Session = Depends(get_db)):
     try:
         return find_slots(db, get_config(), query.service_id, query.start_date, query.end_date,
-                          after=query.after, before=query.before, limit=query.limit)
+                          after=query.after, before=query.before, limit=query.limit, specialist_id=query.specialist_id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -138,12 +147,14 @@ def create_booking(payload: BookingRequest, _: str = Depends(admin_auth), db: Se
         booking = book(db, config=config, client_id=payload.client_id, service_id=payload.service_id,
                        specialist_id=payload.specialist_id, start_at=payload.start_at,
                        idempotency_key=payload.idempotency_key)
+    except CalendarUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"id": booking.id, "status": booking.status, "start_at": booking.start_at, "end_at": booking.end_at}
 
 
-@app.post("/api/chat")
+@app.post("/api/chat", dependencies=[Depends(admin_auth)])
 def chat(payload: ChatRequest, db: Session = Depends(get_db)):
     conversation_id, answer = _receive(db, "web", payload.user_id, payload.text)
     return {"conversation_id": conversation_id, "reply": answer}
@@ -163,10 +174,15 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
         return {"ok": True}
     chat_id = str(message["chat"]["id"])
     user = message.get("from", {})
-    _, answer = _receive(db, "telegram", str(user.get("id", chat_id)), message["text"])
+    if message["chat"].get("type") != "private":
+        return {"ok": True}
+    _, answer = await asyncio.to_thread(_receive, db, "telegram", str(user.get("id", chat_id)), message["text"])
+    if not answer:
+        return {"ok": True}
     import httpx
     try:
-        result = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage", json={"chat_id": chat_id, "text": answer}, timeout=15)
+        async with httpx.AsyncClient(timeout=15) as sender:
+            result = await sender.post(f"https://api.telegram.org/bot{token}/sendMessage", json={"chat_id": chat_id, "text": answer})
         result.raise_for_status()
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="Telegram send failed") from exc
@@ -183,6 +199,93 @@ def admin_page(_: str = Depends(admin_auth)):
 def admin_team_page(_: str = Depends(admin_auth)):
     template = Path(__file__).parent / "templates" / "team.html"
     return HTMLResponse(template.read_text(encoding="utf-8"))
+
+
+@app.get("/admin/calendar", response_class=HTMLResponse)
+def admin_calendar_page(_: str = Depends(admin_auth)):
+    template = Path(__file__).parent / "templates" / "calendar.html"
+    return HTMLResponse(template.read_text(encoding="utf-8"))
+
+
+@app.get("/admin/api/calendar")
+def admin_calendar(
+    start_date: date | None = None, end_date: date | None = None,
+    _: str = Depends(admin_auth), db: Session = Depends(get_db),
+):
+    config = get_config()
+    zone = ZoneInfo(config.timezone)
+    today = utcnow().astimezone(zone).date()
+    start_date = start_date or today
+    end_date = end_date or start_date
+    if not 0 <= (end_date - start_date).days <= 31:
+        raise HTTPException(status_code=422, detail="Выберите период не длиннее 32 дней")
+    start = datetime.combine(start_date, time.min, zone).astimezone(UTC)
+    end = datetime.combine(end_date + timedelta(days=1), time.min, zone).astimezone(UTC)
+    rows = db.scalars(select(Booking).where(Booking.start_at < end, Booking.end_at > start)
+                      .options(joinedload(Booking.client)).order_by(Booking.start_at, Booking.id)).all()
+    provider = configured_google()
+    state = db.get(GoogleSyncState, calendar_key(provider)) if provider else None
+    return {
+        "today": today, "timezone": config.timezone,
+        "google": {"connected": provider is not None, "checked_at": as_utc(state.checked_at) if state else None},
+        "services": [{"id": s.id, "name": s.name, "specialist_ids": s.specialist_ids,
+                      "duration_min": s.duration_min} for s in config.services],
+        "specialists": [{"id": s.id, "name": s.name, "schedule": s.schedule} for s in config.specialists],
+        "bookings": [{
+            "id": item.id, "client": item.client.name or "Клиент", "phone": item.client.phone,
+            "service_id": item.service_id, "specialist_id": item.specialist_id, "status": item.status,
+            "start_at": as_utc(item.start_at), "end_at": as_utc(item.end_at),
+            "mirrored": bool(item.calendar_event_id),
+        } for item in rows],
+        "google_busy": [{
+            "id": item.event_id, "title": item.title, "specialist_id": item.specialist_id,
+            "start_at": as_utc(item.start_at), "end_at": as_utc(item.end_at),
+        } for item in cached_blocks(db, start, end)],
+    }
+
+
+class ManualBookingRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    phone: str | None = Field(default=None, max_length=40)
+    service_id: str
+    specialist_id: str
+    start_at: datetime
+
+
+@app.post("/admin/api/calendar/bookings", status_code=201)
+def admin_create_booking(payload: ManualBookingRequest, _: str = Depends(admin_auth), db: Session = Depends(get_db)):
+    name = payload.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Укажите имя клиента")
+    client = Client(name=name, phone=(payload.phone or "").strip() or None)
+    db.add(client)
+    try:
+        db.flush()
+        booking = book(db, config=get_config(), client_id=client.id, service_id=payload.service_id,
+                       specialist_id=payload.specialist_id, start_at=payload.start_at, commit=False)
+        db.commit()
+    except CalendarUnavailable as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"id": booking.id, "status": booking.status}
+
+
+class ManualCancellation(BaseModel):
+    confirmed: Literal[True]
+
+
+@app.post("/admin/api/calendar/bookings/{booking_id}/cancel")
+def admin_cancel_booking(
+    booking_id: int, payload: ManualCancellation, _: str = Depends(admin_auth), db: Session = Depends(get_db),
+):
+    try:
+        booking = cancel(db, booking_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"id": booking.id, "status": booking.status}
 
 
 @app.get("/admin/api/team")
@@ -238,9 +341,12 @@ def admin_conversations(_: str = Depends(admin_auth), db: Session = Depends(get_
     last_message = select(Message.text).where(Message.conversation_id == Conversation.id).order_by(Message.id.desc()).limit(1).scalar_subquery()
     rows = db.execute(select(Conversation, last_message.label("last_message"))
                       .options(joinedload(Conversation.client))
-                      .order_by(Conversation.updated_at.desc()).limit(200)).all()
+                      .order_by(
+                          case((Conversation.urgent, 0), else_=1),
+                          Conversation.updated_at.desc(), Conversation.id.desc(),
+                      ).limit(200)).all()
     return [{"id": c.id, "client_id": c.client_id, "client_name": c.client.name, "status": c.status,
-             "channel": c.channel, "updated_at": c.updated_at,
+             "channel": c.channel, "updated_at": c.updated_at, "urgent": c.urgent,
              "last_message": preview[:180] if preview else None}
             for c, preview in rows]
 
@@ -256,7 +362,8 @@ def admin_conversation(conversation_id: int, _: str = Depends(admin_auth), db: S
         service = next((s for s in config.services if s.id == booking.service_id), None)
         booking_details.append({"id": booking.id, "status": booking.status, "service_name": service.name if service else booking.service_id,
                                 "price": service.price if service else None, "start_at": booking.start_at})
-    return {"id": c.id, "client_id": c.client_id, "client_name": c.client.name, "phone": c.client.phone, "status": c.status,
+    return {"id": c.id, "client_id": c.client_id, "client_name": c.client.name, "phone": c.client.phone,
+            "status": c.status, "channel": c.channel, "urgent": c.urgent,
             "bookings": booking_details,
             "messages": [{"id": m.id, "role": m.role, "text": m.text, "created_at": m.created_at} for m in sorted(c.messages, key=lambda m: m.id)]}
 
@@ -280,6 +387,7 @@ def return_conversation(conversation_id: int, _: str = Depends(admin_auth), db: 
     if c.status == ConversationStatus.CLOSED.value:
         raise HTTPException(status_code=409, detail="Закрытый диалог нельзя вернуть боту")
     c.status = ConversationStatus.BOT.value
+    c.urgent = False
     db.commit()
     return {"status": c.status}
 
@@ -289,6 +397,7 @@ def close_conversation(conversation_id: int, _: str = Depends(admin_auth), db: S
     c = db.get(Conversation, conversation_id)
     if c is None: raise HTTPException(status_code=404, detail="conversation not found")
     c.status = ConversationStatus.CLOSED.value
+    c.urgent = False
     db.commit()
     return {"status": c.status}
 

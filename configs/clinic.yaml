@@ -18,6 +18,44 @@ specialists:
       0: [{start: "09:00", end: "18:00"}]
       2: [{start: "09:00", end: "18:00"}]
       4: [{start: "09:00", end: "18:00"}]
+  - id: belova
+    name: "Д-р Белова (косметолог)"
+    schedule:
+      0: [{start: "11:00", end: "15:00"}, {start: "16:00", end: "20:00"}]
+      2: [{start: "11:00", end: "20:00"}]
+      4: [{start: "11:00", end: "20:00"}]
+      5: [{start: "10:00", end: "16:00"}]
+  - id: romanova
+    name: "Д-р Романова (косметолог)"
+    schedule:
+      1: [{start: "09:00", end: "17:00"}]
+      3: [{start: "09:00", end: "17:00"}]
+      5: [{start: "10:00", end: "18:00"}]
+  - id: sokolov
+    name: "Д-р Соколов (стоматолог-ортодонт)"
+    schedule:
+      0: [{start: "10:00", end: "18:00"}]
+      2: [{start: "10:00", end: "14:00"}, {start: "15:00", end: "19:00"}]
+      4: [{start: "10:00", end: "18:00"}]
+      5: [{start: "09:00", end: "14:00"}]
+  - id: orlova
+    name: "Д-р Орлова (стоматолог-хирург)"
+    schedule:
+      1: [{start: "10:00", end: "18:00"}]
+      3: [{start: "10:00", end: "18:00"}]
+      5: [{start: "10:00", end: "15:00"}]
+  - id: lebedev
+    name: "Д-р Лебедев (стоматолог-ортопед)"
+    schedule:
+      0: [{start: "09:00", end: "17:00"}]
+      2: [{start: "12:00", end: "20:00"}]
+      4: [{start: "09:00", end: "17:00"}]
+  - id: morozova
+    name: "Д-р Морозова (стоматолог-пародонтолог)"
+    schedule:
+      1: [{start: "09:00", end: "17:00"}]
+      3: [{start: "09:00", end: "17:00"}]
+      5: [{start: "11:00", end: "16:00"}]
 services:
   - id: face_cleaning
     name: "Ультразвуковая чистка лица"
@@ -34,8 +72,83 @@ services:
     price: 5500
     duration_min: 45
     specialist_ids: [volkov]
+  - id: cosmetology_consult
+    name: "Консультация косметолога"
+    price: 1800
+    duration_min: 30
+    specialist_ids: [smirnova, belova, romanova]
+  - id: facial_combined
+    name: "Комбинированная чистка лица"
+    price: 5200
+    duration_min: 75
+    specialist_ids: [belova, romanova]
+  - id: facial_peel
+    name: "Поверхностный пилинг лица"
+    price: 4900
+    duration_min: 45
+    specialist_ids: [smirnova, belova]
+  - id: facial_hydration
+    name: "Увлажняющий уход за лицом"
+    price: 3900
+    duration_min: 50
+    specialist_ids: [belova, romanova]
+  - id: facial_massage
+    name: "Массаж лица"
+    price: 3200
+    duration_min: 45
+    specialist_ids: [romanova]
+  - id: dental_consult
+    name: "Консультация стоматолога-терапевта"
+    price: 2000
+    duration_min: 30
+    specialist_ids: [volkov]
+  - id: orthodontic_consult
+    name: "Консультация ортодонта"
+    price: 2500
+    duration_min: 40
+    specialist_ids: [sokolov]
+  - id: orthodontic_scan
+    name: "Цифровое сканирование для ортодонта"
+    price: 4200
+    duration_min: 30
+    specialist_ids: [sokolov]
+  - id: braces_check
+    name: "Контрольный приём с брекетами"
+    price: 3600
+    duration_min: 30
+    specialist_ids: [sokolov]
+  - id: dental_surgery_consult
+    name: "Консультация стоматолога-хирурга"
+    price: 2300
+    duration_min: 30
+    specialist_ids: [orlova]
+  - id: simple_extraction
+    name: "Простое удаление зуба"
+    price: 6500
+    duration_min: 45
+    specialist_ids: [orlova]
+  - id: prosthetic_consult
+    name: "Консультация стоматолога-ортопеда"
+    price: 2700
+    duration_min: 40
+    specialist_ids: [lebedev]
+  - id: prosthetic_scan
+    name: "Цифровой слепок для протезирования"
+    price: 4600
+    duration_min: 30
+    specialist_ids: [lebedev]
+  - id: crown_fitting
+    name: "Примерка зубной коронки"
+    price: 3400
+    duration_min: 30
+    specialist_ids: [lebedev]
+  - id: periodontal_consult
+    name: "Консультация пародонтолога"
+    price: 2600
+    duration_min: 40
+    specialist_ids: [morozova]
 red_flags:
   keywords: ["острая боль", "сильно болит", "опухла", "опухоль", "аллергия", "кровотечение", "температура"]
-  reply: "Ваше сообщение передано администратору. Если состояние острое, обратитесь за срочной медицинской помощью."
+  reply: "Если состояние острое, обратитесь за срочной медицинской помощью."
 qualification_questions:
   - "Вы были у нас раньше или обращаетесь впервые?"
