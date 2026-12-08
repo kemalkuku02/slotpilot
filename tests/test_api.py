@@ -40,7 +40,7 @@ def test_health_chat_identity_and_admin_auth(monkeypatch):
             first = main.chat(main.ChatRequest(user_id="same-user", text="Здравствуйте"), db)
             second = main.chat(main.ChatRequest(user_id="same-user", text="Покажите услуги"), db)
             assert first["conversation_id"] == second["conversation_id"]
-            assert "LLM" in second["reply"]
+            assert all(service.name in second["reply"] for service in main.get_config().services)
         with pytest.raises(HTTPException) as error:
             main.admin_auth(HTTPBasicCredentials(username="bad", password="bad"))
         assert error.value.status_code == 401
@@ -55,11 +55,26 @@ def test_home_redirects_to_admin():
     assert response.headers["location"] == "/admin"
 
 
+def test_assistant_is_last_in_inbox_navigation_and_requires_auth(config, monkeypatch):
+    config.business_name = "Команда <пример>"
+    monkeypatch.setattr(main, "get_config", lambda: config)
+    page = main.admin_page("admin").body.decode("utf-8")
+    assert page.index('href="/admin/calendar"') < page.index('href="/admin/assistant"') < page.index("</nav>")
+    assert "Команда &lt;пример&gt;" in main.admin_assistant_page("admin").body.decode("utf-8")
+
+    async def check_auth():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as http:
+            response = await http.get("/admin/assistant")
+            assert response.status_code == 401
+
+    asyncio.run(check_auth())
+
+
 def test_admin_page_serves_inbox_template():
     response = main.admin_page("admin")
     page = response.body.decode("utf-8")
     assert response.status_code == 200
-    assert "Панель администратора" in page
+    assert main.get_config().business_name in page
     assert "status-filter" in page
     assert "/slotpilot-assets/inbox.js" in page
     assert 'id="chat-search"' in page
@@ -220,7 +235,7 @@ def test_admin_team_page_and_service_details_are_available(config, monkeypatch):
     page = main.admin_team_page("admin")
     response = main.admin_team("admin")
 
-    assert "Врачи и график" in page.body.decode("utf-8")
+    assert "Команда" in page.body.decode("utf-8")
     assert response["services"][0]["price"] == config.services[0].price
     assert response["services"][0]["duration_min"] == config.services[0].duration_min
 
@@ -241,3 +256,29 @@ def test_admin_team_rejects_service_without_a_doctor_and_keeps_file_unchanged(co
 
     assert error.value.status_code == 422
     assert not config_path(writable=True).exists()
+
+
+@pytest.mark.parametrize("business", ["clinic", "barbershop"])
+def test_direct_human_request_is_urgent_without_claiming(db, monkeypatch, business):
+    monkeypatch.setenv("BUSINESS_CONFIG", business)
+    cid, answer = main._receive(db, "telegram", "caller", "Позовите, пожалуйста, человека!")
+    assert answer and "срочн" in answer
+    assert db.get(Conversation, cid).status == "BOT"
+    assert main.admin_conversations("admin", db)[0]["urgent"]
+    main.claim_conversation(cid, "admin", db)
+    assert main._receive(db, "telegram", "caller", "Можно оператора?")[1] is None
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("Соедините меня с живым оператором", True),
+    ("Хочу поговорить с администратором", True),
+    ("Администратор, пожалуйста", True),
+    ("Не получается записаться, позовите оператора", True),
+    ("Хочу, чтобы мне ответил человек", True),
+    ("Запишите меня на стрижку на два человека", False),
+    ("Не надо звать оператора", False),
+    ("Сколько человек работает сегодня?", False),
+])
+def test_support_request_phrasing(message, expected):
+    from app.agent.engine import requests_human_support
+    assert requests_human_support(message) == expected

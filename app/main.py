@@ -3,14 +3,20 @@ import hashlib
 import hmac
 import json
 import os
+import re
+from collections import deque
+from threading import Lock
+from time import monotonic
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time, timedelta
+from html import escape
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
@@ -44,6 +50,13 @@ agent = Agent()
 @app.get("/", include_in_schema=False)
 def home():
     return RedirectResponse(url="/admin", status_code=307)
+
+
+@app.get("/clinic", include_in_schema=False)
+def clinic_website():
+    if os.getenv("BUSINESS_CONFIG", "clinic") != "clinic":
+        raise HTTPException(status_code=404)
+    return RedirectResponse(url="/slotpilot-assets/clinic/index.html", status_code=307)
 
 
 def get_db():
@@ -160,6 +173,80 @@ def chat(payload: ChatRequest, db: Session = Depends(get_db)):
     return {"conversation_id": conversation_id, "reply": answer}
 
 
+# Only the patient chat can be reached cross-origin from the owner's hosted preview.
+patient_chat = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+patient_chat.add_middleware(
+    CORSMiddleware, allow_origins=["https://slotpilot-clinic-kema.hardyraspberry16.chatgpt.site"],
+    allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"],
+    allow_private_network=True,
+)
+app.mount("/clinic-chat", patient_chat)
+_patient_lock = Lock()
+_patient_active: set[str] = set()
+_patient_recent: deque[tuple[float, str]] = deque()
+
+
+def patient_identity(authorization: str = Header(default="")):
+    if os.getenv("BUSINESS_CONFIG", "clinic") != "clinic":
+        raise HTTPException(404)
+    if not re.fullmatch(r"Bearer [a-f0-9]{64}", authorization):
+        raise HTTPException(401, "Недействительный ключ чата.")
+    return "patient:" + hashlib.sha256(authorization.encode()).hexdigest()
+
+
+class PatientMessage(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@patient_chat.get("/catalog")
+def patient_catalog(response: Response):
+    if os.getenv("BUSINESS_CONFIG", "clinic") != "clinic":
+        raise HTTPException(404)
+    config = get_config()
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "timezone": config.timezone,
+        "services": [service.model_dump() for service in config.services],
+        "specialists": [doctor.model_dump(mode="json") for doctor in config.specialists],
+    }
+
+
+@patient_chat.get("/messages")
+def patient_history(response: Response, after: int = 0, identity: str = Depends(patient_identity),
+                    db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    rows = db.scalars(select(Message).join(Conversation).join(Client).where(
+        Client.telegram_id == "web:" + identity, Conversation.channel == "web",
+        Message.role.in_(["client", "bot", "admin"]), Message.id > max(0, after),
+    ).order_by(Message.id).limit(100))
+    return [{"id": row.id, "role": row.role, "text": row.text} for row in rows]
+
+
+@patient_chat.post("/messages")
+def patient_send(payload: PatientMessage, request: Request, identity: str = Depends(patient_identity),
+                 db: Session = Depends(get_db)):
+    message = payload.text.strip()
+    if not message:
+        raise HTTPException(422, "Введите сообщение.")
+    host = request.client.host if request.client else ""
+    now = monotonic()
+    with _patient_lock:
+        while _patient_recent and _patient_recent[0][0] <= now - 60:
+            _patient_recent.popleft()
+        if identity in _patient_active:
+            raise HTTPException(409, "Предыдущее сообщение ещё обрабатывается.")
+        if len(_patient_active) >= 8 or sum(ip == host for _, ip in _patient_recent) >= 24:
+            raise HTTPException(429, "Подождите немного перед отправкой.")
+        _patient_active.add(identity)
+        _patient_recent.append((now, host))
+    try:
+        _receive(db, "web", identity, message)
+        return {"ok": True}
+    finally:
+        with _patient_lock:
+            _patient_active.discard(identity)
+
+
 @app.post("/telegram/webhook")
 async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: str | None = Header(default=None), db: Session = Depends(get_db)):
     expected = os.getenv("TELEGRAM_WEBHOOK_SECRET")
@@ -189,22 +276,30 @@ async def telegram_webhook(request: Request, x_telegram_bot_api_secret_token: st
     return {"ok": True}
 
 
+def _render_admin_page(filename: str):
+    template = Path(__file__).parent / "templates" / filename
+    return HTMLResponse(template.read_text(encoding="utf-8")
+                        .replace("{{ business_name }}", escape(get_config().business_name)))
+
+
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page(_: str = Depends(admin_auth)):
-    template = Path(__file__).parent / "templates" / "admin.html"
-    return HTMLResponse(template.read_text(encoding="utf-8"))
+    return _render_admin_page("admin.html")
 
 
 @app.get("/admin/team", response_class=HTMLResponse)
 def admin_team_page(_: str = Depends(admin_auth)):
-    template = Path(__file__).parent / "templates" / "team.html"
-    return HTMLResponse(template.read_text(encoding="utf-8"))
+    return _render_admin_page("team.html")
 
 
 @app.get("/admin/calendar", response_class=HTMLResponse)
 def admin_calendar_page(_: str = Depends(admin_auth)):
-    template = Path(__file__).parent / "templates" / "calendar.html"
-    return HTMLResponse(template.read_text(encoding="utf-8"))
+    return _render_admin_page("calendar.html")
+
+
+@app.get("/admin/assistant", response_class=HTMLResponse, include_in_schema=False)
+def admin_assistant_page(_: str = Depends(admin_auth)):
+    return _render_admin_page("assistant.html")
 
 
 @app.get("/admin/api/calendar")

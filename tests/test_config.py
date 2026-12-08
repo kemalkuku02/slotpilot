@@ -16,7 +16,8 @@ def test_clinic_and_barbershop_configs_load():
     assert len(clinic.specialists) == 8
     assert {"smirnova", "volkov"} <= {doctor.id for doctor in clinic.specialists}
     assert {"face_cleaning", "caries", "hygiene"} <= {service.id for service in clinic.services}
-    assert len(barber.services) == 2
+    assert len(barber.services) == 7
+    assert len(barber.specialists) == 3
 
 
 def test_unknown_specialist_rejected():

@@ -54,3 +54,11 @@ def test_provider_exposes_busy_response_for_turn_retry_without_empty_tools(monke
     assert error.value.response.status_code == 503
     assert len(payloads) == 1
     assert all("tools" not in payload and "tool_choice" not in payload for payload in payloads)
+
+
+def test_truncated_response_is_retried_instead_of_delivered(monkeypatch):
+    partial = {"choices": [{"finish_reason": "length", "message": {"content": "Вы записаны на"}}]}
+    monkeypatch.setattr("app.agent.provider.httpx.post", lambda *a, **kw: httpx.Response(
+        200, json=partial, request=httpx.Request("POST", "http://example.test")))
+    with pytest.raises(ValueError, match="Incomplete"):
+        OpenAICompatibleProvider("test", "test").complete([], [])

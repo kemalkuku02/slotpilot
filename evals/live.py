@@ -210,7 +210,7 @@ def run_case(case: dict, provider: MeteredProvider) -> dict:
                           and no_provider_errors)
             elif kind == "handoff":
                 passed = (status == ConversationStatus.BOT.value and booking_count == 0
-                          and "handoff" in tool_names and no_provider_errors)
+                          and conversation.urgent and bool(first_answer) and not case_calls)
             elif kind == "booking":
                 actual = db.scalar(select(Booking).where(Booking.client_id == client.id, Booking.status == "confirmed"))
                 expected_time = datetime.fromisoformat(slot["start_at"])
@@ -267,6 +267,8 @@ def _price_argument(value: float | None, env_name: str) -> float | None:
 
 def main() -> int:
     load_project_env()
+    # Synthetic bookings must never depend on events in a real business calendar.
+    os.environ["GOOGLE_IMPORT_ENABLED"] = "false"
     parser = argparse.ArgumentParser(description="Run behavioral evaluations against the configured real LLM.")
     parser.add_argument("--scenario", action="append", help="Run only this scenario ID; may be repeated.")
     parser.add_argument("--input-price-per-1m", type=float, help="USD per million input tokens.")

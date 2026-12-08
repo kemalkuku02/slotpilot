@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Диалоги · SlotPilot</title>
+  <title>Диалоги · {{ business_name }}</title>
   <script src="/slotpilot-assets/theme.js"></script>
   <link rel="stylesheet" href="/slotpilot-assets/admin.css">
   <link rel="stylesheet" href="/slotpilot-assets/inbox.css">
@@ -15,13 +15,14 @@
       <a class="brand" href="/admin"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">SlotPilot</span></a>
       <nav class="navigation" aria-label="Разделы">
         <a class="nav-link" href="/admin" aria-current="page"><span class="nav-icon" aria-hidden="true">▤</span>Диалоги</a>
-        <a class="nav-link" href="/admin/team"><span class="nav-icon" aria-hidden="true">▦</span>Врачи и график</a>
+        <a class="nav-link" href="/admin/team"><span class="nav-icon" aria-hidden="true">▦</span>Команда</a>
         <a class="nav-link" href="/admin/calendar"><span class="nav-icon" aria-hidden="true">▣</span>Календарь</a>
+        <a class="nav-link" href="/admin/assistant"><span class="nav-icon" aria-hidden="true">⌕</span>Ассистент</a>
       </nav>
     </aside>
     <div class="page inbox-page">
       <header class="topbar">
-        <div class="breadcrumb">Панель администратора <span aria-hidden="true">/</span> <strong>Диалоги</strong></div>
+        <div class="breadcrumb">{{ business_name }} <span aria-hidden="true">/</span> <strong>Диалоги</strong></div>
         <div class="topbar-actions">
           <div class="connection"><span id="connection-dot" class="dot" aria-hidden="true"></span><span id="connection-label" role="status">Подключение…</span></div>
           <button type="button" class="btn theme-toggle" data-theme-toggle>Светлая тема</button>
@@ -39,9 +40,10 @@
           <aside class="inbox" aria-label="Список диалогов">
             <div class="panel-head"><h2>Диалоги</h2><small id="conversation-count"></small></div>
             <div class="inbox-controls">
-              <input id="chat-search" type="search" aria-label="Поиск по диалогам" placeholder="Имя, номер или сообщение" autocomplete="off">
+              <input id="chat-search" type="search" aria-label="Поиск по диалогам" placeholder="Имя, № диалога или сообщение" title="Поиск по диалогам (клавиша /)" autocomplete="off">
               <select id="status-filter" aria-label="Статус диалога">
-                <option value="all">Все статусы</option>
+                <option value="all">Все диалоги</option>
+                <option value="saved">Отмеченные мной</option>
                 <option value="URGENT_HUMAN">Срочные</option>
                 <option value="HUMAN">У администратора</option>
                 <option value="BOT">У бота</option>

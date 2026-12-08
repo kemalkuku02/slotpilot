@@ -52,9 +52,12 @@ class OpenAICompatibleProvider:
         response.raise_for_status()
         payload = response.json()
         try:
-            message = payload["choices"][0]["message"]
+            choice = payload["choices"][0]
+            message = choice["message"]
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError("Invalid completion response") from exc
+        if choice.get("finish_reason") == "length":
+            raise ValueError("Incomplete model response")
         if not isinstance(message, dict):
             raise ValueError("Invalid assistant message")
         usage = payload.get("usage")

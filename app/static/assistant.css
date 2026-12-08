@@ -1,0 +1,26 @@
+.assistant { max-width: 1200px; }
+.assistant-filters { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, .8fr) auto; gap: 12px; align-items: end; padding: 16px; }
+.assistant-filters label { display: grid; gap: 6px; color: var(--muted); min-width: 0; }
+.assistant-filters select { width: 100%; padding: 8px; }
+#slot-status { margin-block: 14px; min-height: 1.5em; }
+.assistant-results { display: grid; gap: 10px; }
+.slot-day { padding: 12px 16px; }
+.slot-day header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.slot-day a { color: var(--accent); text-underline-offset: 3px; }
+.slot-day ul { list-style: none; padding: 0; margin: 10px 0 0; }
+.slot-day li { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.slot-day strong { font-variant-numeric: tabular-nums; }
+@media (max-width: 950px) {
+  .assistant-filters { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 490px) {
+  .assistant-filters { grid-template-columns: 1fr; }
+}
+
+.slot-day li { grid-template-columns: auto 6.5rem minmax(0, 1fr); align-items:center; }
+.slot-day li input { width:18px; height:18px; accent-color:var(--accent); }
+.slot-day li:has(:checked) { background:var(--raised); }
+.shortlist { margin-bottom:14px; padding:16px; }
+.shortlist label { display:block; font-weight:600; margin-bottom:8px; }
+.shortlist textarea { width:100%; min-height:5rem; resize:vertical; padding:9px; }
+.offer-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:8px; }

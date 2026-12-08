@@ -1,0 +1,60 @@
+# Retain the project and volume names so existing barbershop data stays attached.
+name: slotpilot-demo
+
+x-worker: &worker
+  image: slotpilot-barbershop:local
+  restart: unless-stopped
+  volumes:
+    - barbershop-demo-data:/app/instance
+  depends_on:
+    barbershop:
+      condition: service_healthy
+
+services:
+  barbershop:
+    image: slotpilot-barbershop:local
+    build: .
+    restart: unless-stopped
+    environment: &business
+      BUSINESS_CONFIG: barbershop
+      DATABASE_URL: sqlite:////app/instance/demo.db
+      GOOGLE_CALENDAR_ID: ${BARBERSHOP_GOOGLE_CALENDAR_ID:-}
+      GOOGLE_IMPORT_ENABLED: ${BARBERSHOP_GOOGLE_IMPORT_ENABLED:-false}
+      GOOGLE_CLIENT_ID: ${BARBERSHOP_GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${BARBERSHOP_GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REFRESH_TOKEN: ${BARBERSHOP_GOOGLE_REFRESH_TOKEN:-}
+      ADMIN_USERNAME: ${BARBERSHOP_ADMIN_USERNAME:-demo}
+      ADMIN_PASSWORD: ${BARBERSHOP_ADMIN_PASSWORD:-${DEMO_ADMIN_PASSWORD:-slotpilot-demo}}
+      TELEGRAM_BOT_TOKEN: ${BARBERSHOP_TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_WEBHOOK_SECRET: ${BARBERSHOP_TELEGRAM_WEBHOOK_SECRET:-}
+      LLM_API_KEY: ${BARBERSHOP_LLM_API_KEY:-${LLM_API_KEY:-}}
+      LLM_BASE_URL: ${BARBERSHOP_LLM_BASE_URL:-${LLM_BASE_URL:-https://api.openai.com/v1}}
+      LLM_MODEL: ${BARBERSHOP_LLM_MODEL:-${LLM_MODEL:-gpt-4o-mini}}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-150}
+      LLM_FALLBACK_API_KEY: ${LLM_FALLBACK_API_KEY:-}
+      LLM_FALLBACK_BASE_URL: ${LLM_FALLBACK_BASE_URL:-}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-openai/gpt-oss-20b}
+    ports:
+      - "127.0.0.1:${BARBERSHOP_PORT:-8011}:8000"
+    volumes:
+      - barbershop-demo-data:/app/instance
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  barber-calendar:
+    <<: *worker
+    environment: *business
+    profiles: ["google-calendar"]
+    command: ["sh", "-ec", "test -n \"$$GOOGLE_CALENDAR_ID\" && test \"$$GOOGLE_CALENDAR_ID\" != primary && exec python -m app.calendar_sync"]
+
+  barber-telegram:
+    <<: *worker
+    environment: *business
+    profiles: ["telegram-polling"]
+    command: ["python", "-m", "app.telegram_polling"]
+
+volumes:
+  barbershop-demo-data:

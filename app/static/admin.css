@@ -101,7 +101,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 @media (max-width: 730px) {
   .shell { display: block; }
   .rail { padding: 10px 12px; flex-direction: row; align-items: center; justify-content: space-between; gap: 9px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .navigation { display: flex; gap: 3px; }
+  .navigation { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 3px; }
   .nav-link { padding: 6px; font-size: 12px; }
   .nav-icon { display: none; }
   .brand { padding: 0; gap: 6px; }

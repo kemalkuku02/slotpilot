@@ -8,7 +8,18 @@ const layout = $(".inbox-layout");
 const filter = $("#status-filter");
 const search = $("#chat-search");
 const metrics = [...document.querySelectorAll(".metric")];
-const drafts = new Map();
+function readPairs(storage, key) {
+  try { return new Map(JSON.parse(storage.getItem(key) || "[]")); }
+  catch { return new Map(); }
+}
+function persist(storage, key, map) {
+  try { storage.setItem(key, JSON.stringify([...map])); } catch {}
+}
+const draftKey = "slotpilot.admin.drafts";
+const savedKey = "slotpilot.admin.saved";
+const drafts = readPairs(sessionStorage, draftKey);
+const saved = readPairs(localStorage, savedKey);
+const initialChat = Number(new URLSearchParams(location.search).get("chat"));
 const busy = new Set();
 
 const labels = {
@@ -81,7 +92,7 @@ function renderList({ reset = false } = {}) {
   const totals = {};
   for (const row of conversations) {
     totals[row.status] = (totals[row.status] ?? 0) + 1;
-    if (row.urgent) totals.URGENT_HUMAN = (totals.URGENT_HUMAN ?? 0) + 1;
+    if (row.urgent && row.status !== "URGENT_HUMAN") totals.URGENT_HUMAN = (totals.URGENT_HUMAN ?? 0) + 1;
   }
 
   for (const button of metrics) {
@@ -93,7 +104,7 @@ function renderList({ reset = false } = {}) {
   }
 
   const rows = conversations.filter(row => (
-    (status === "all" || (status === "URGENT_HUMAN" ? row.urgent : row.status === status)) &&
+    (status === "all" || (status === "saved" ? saved.has(row.id) : status === "URGENT_HUMAN" ? row.urgent : row.status === status)) &&
     (!query || [clientName(row), channelLabel(row.channel), row.id, "#" + row.id, row.last_message]
       .some(value => String(value ?? "").toLocaleLowerCase("ru").includes(query)))
   ));
@@ -108,7 +119,7 @@ function renderList({ reset = false } = {}) {
         data-id="${id}" ${selected ? 'aria-current="true"' : ""}>
         ${avatar(row)}
         <span>
-          <span class="conversation-line"><span class="conversation-name">${esc(clientName(row))}</span>
+          <span class="conversation-line"><span class="conversation-name">${saved.has(id) ? "★ " : ""}${esc(clientName(row))}</span>
             <time class="conversation-time">${formatDate(row.updated_at, timeFormat)}</time></span>
           <span class="conversation-preview">${esc(row.last_message || "Пока нет сообщений")}</span>
           <span class="conversation-line">${statusBadge(urgent ? "URGENT_HUMAN" : row.status)}<span class="conversation-time">${esc(channelLabel(row.channel))}</span></span>
@@ -131,7 +142,9 @@ async function loadList() {
     if (sequence !== listRequest) return;
     conversations = rows;
     renderList();
-    if (current === null && rows.length && matchMedia("(min-width: 731px)").matches) {
+    if (current === null && rows.some(row => row.id === initialChat)) {
+      openChat(initialChat);
+    } else if (current === null && rows.length && matchMedia("(min-width: 731px)").matches) {
       openChat(Number(rows[0].id), false);
     }
   } catch (error) {
@@ -167,7 +180,10 @@ function renderProfile(chat) {
       <div><dt>Диалог</dt><dd>#${Number(chat.id)} · ${esc(channelLabel(chat.channel))}</dd></div>
       <div><dt>Телефон</dt><dd>${esc(chat.phone || "Не указан")}</dd></div>
       <div><dt>Сообщения</dt><dd>${chat.messages.length}</dd></div>
-    </dl></section>
+    </dl><div class="profile-tools">
+      <button class="btn" type="button" data-save-chat aria-pressed="${saved.has(chat.id)}">${saved.has(chat.id) ? "★ Отмечен" : "☆ Отметить диалог"}</button>
+      <a class="btn" href="/admin/assistant?chat=${Number(chat.id)}">Подобрать время</a>
+    </div></section>
     <section class="profile-section"><h3>Записи клиента</h3>${bookings || '<p class="muted">Записей пока нет.</p>'}</section>`;
 }
 
@@ -210,7 +226,11 @@ function renderComposer(chat) {
     return;
   }
   composer.innerHTML = `<form id="reply-form">
-    <div class="compose-row">
+    <div class="quick-replies" aria-label="Заготовки ответа">
+      <button type="button" class="btn" data-snippet="Здравствуйте! Чем могу помочь?">Приветствие</button>
+      <button type="button" class="btn" data-snippet="В какой день вам удобно прийти? Есть предпочтения по времени?">Уточнить время</button>
+      <button type="button" class="btn" data-snippet="Подскажите, пожалуйста, как к вам обращаться?">Уточнить имя</button>
+    </div><div class="compose-row">
       <textarea id="reply" rows="2" maxlength="4000" aria-label="Ответ клиенту" placeholder="Напишите ответ…" required></textarea>
       <button class="btn primary" type="submit">Отправить</button>
     </div>
@@ -219,9 +239,23 @@ function renderComposer(chat) {
   const input = $("#reply");
   input.value = drafts.get(chat.id) || "";
   const syncDraft = () => {
-    drafts.set(chat.id, input.value);
+    if (input.value) drafts.set(chat.id, input.value);
+    else drafts.delete(chat.id);
+    persist(sessionStorage, draftKey, drafts);
     $("#reply-count").textContent = input.value.length + " / 4000";
   };
+  composer.querySelector(".quick-replies").addEventListener("click", event => {
+    const snippet = event.target.closest("[data-snippet]")?.dataset.snippet;
+    if (!snippet) return;
+    const value = input.value && input.selectionStart > 0 ? " " + snippet : snippet;
+    if (input.value.length - (input.selectionEnd - input.selectionStart) + value.length > input.maxLength) {
+      notice("Ответ уже занимает почти 4000 символов.", true);
+      return;
+    }
+    input.setRangeText(value, input.selectionStart, input.selectionEnd, "end");
+    input.focus();
+    syncDraft();
+  });
   input.addEventListener("input", syncDraft);
   input.addEventListener("keydown", event => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
@@ -326,6 +360,7 @@ async function sendReply(event) {
     });
     if (drafts.get(id) === sentDraft) {
       drafts.delete(id);
+      persist(sessionStorage, draftKey, drafts);
       const activeInput = $("#reply");
       if (current === id && activeInput?.value === sentDraft) {
         activeInput.value = "";
@@ -350,6 +385,23 @@ detail.addEventListener("click", event => {
   const action = event.target.closest("[data-action]");
   if (action) changeStatus(action.dataset.action, action);
   if (event.target.closest("[data-back]")) layout.classList.remove("has-thread");
+});
+profile.addEventListener("click", event => {
+  if (!event.target.closest("[data-save-chat]") || !snapshot) return;
+  if (saved.has(current)) saved.delete(current);
+  else saved.set(current, true);
+  persist(localStorage, savedKey, saved);
+  renderProfile(snapshot);
+  renderList();
+  profile.querySelector("[data-save-chat]").focus({ preventScroll: true });
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !event.target.closest("input,textarea,select,[contenteditable=true]")) {
+    event.preventDefault();
+    layout.classList.remove("has-thread");
+    search.focus();
+  }
 });
 search.addEventListener("input", () => renderList({ reset: true }));
 filter.addEventListener("change", () => renderList({ reset: true }));

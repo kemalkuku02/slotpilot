@@ -480,3 +480,10 @@ def test_agent_cannot_cancel_another_clients_booking(db, config):
         {"role": "assistant", "content": "Запись отменена."},
     ])).reply(db, client, conversation, "Отмени мою запись", config)
     assert db.get(Booking, own.id).status == "cancelled"
+
+
+def test_nearest_with_date_constraints_does_not_run_unfiltered_search(db, config):
+    conv = Conversation(client_id=1)
+    for constraint in ("на выходных", "15 января", "сегодня", "днем"):
+        text = f"Ближайшее время на {config.services[0].name} {constraint}"
+        assert Agent._nearest_slots(db, conv, text, config) is None

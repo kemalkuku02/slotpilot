@@ -64,7 +64,7 @@ function selectOptions(element, options) {
 }
 
 function doctorName(id) {
-  if (!id) return "Все врачи";
+  if (!id) return "Все специалисты";
   return state.specialists.find(doctor => doctor.id === id)?.name || id;
 }
 
@@ -130,14 +130,14 @@ function renderLayers() {
   const html = doctors.map(doctor => `<label class="layer" data-tone="${tone(doctor.id)}">
     <input type="checkbox" data-doctor="${esc(doctor.id)}" ${hiddenDoctors.has(doctor.id) ? "" : "checked"}>
     ${esc(doctor.name)}</label>`).join("");
-  replaceContent($("#doctor-layers"), html || '<p class="muted">Врачи ещё не добавлены.</p>', "data-doctor");
+  replaceContent($("#doctor-layers"), html || '<p class="muted">Специалисты ещё не добавлены.</p>', "data-doctor");
   $("#show-doctors").disabled = !hiddenDoctors.size;
   const shifts = state.specialists.filter(doctor => !hiddenDoctors.has(doctor.id)).map(doctor => {
     const intervals = doctor.schedule[weekdayIndex(selected)] || [];
     const hours = intervals.map(interval => interval.start.slice(0, 5) + "–" + interval.end.slice(0, 5)).join(", ");
     return '<div>' + esc(doctor.name) + '<small>' + esc(hours || "Выходной") + '</small></div>';
   }).join("");
-  replaceContent($("#shift-list"), shifts || '<p class="muted">Нет выбранных врачей.</p>');
+  replaceContent($("#shift-list"), shifts || '<p class="muted">Нет выбранных специалистов.</p>');
 }
 
 function calendarDays() {
@@ -238,7 +238,7 @@ function renderTimeline() {
 }
 
 function render() {
-  $("#calendar-timezone").textContent = "Время клиники · " + state.timezone;
+  $("#calendar-timezone").textContent = "Часовой пояс · " + state.timezone;
   $("#new-booking").disabled = selected < state.today || !state.services.length;
   const last = state.google.checked_at ? new Date(state.google.checked_at) : null;
   const fresh = last && Date.now() - last.valueOf() < 60_000;
@@ -304,7 +304,7 @@ function showEvent(key) {
   const { row, start, end, day, imported, conflict } = event;
   $("#event-title").textContent = imported ? row.title : row.client;
   $("#event-date").textContent = weekday.format(dateOf(day)) + " · " + minuteLabel(start) + "–" + minuteLabel(end);
-  const details = [["Врач", doctorName(row.specialist_id)]];
+  const details = [["Специалист", doctorName(row.specialist_id)]];
   if (imported) {
     details.push(["Источник", "Google Calendar"]);
     if (conflict) details.push(["Внимание", "Время пересекается с записью в SlotPilot"]);
@@ -349,7 +349,7 @@ async function loadSlots() {
       slot.start_at, localTime.format(new Date(slot.start_at)) + "–" + localTime.format(new Date(slot.end_at)),
     ])]);
     fields.start_at.disabled = !available.length;
-    setFormStatus(available.length ? "" : "На этот день у врача нет свободного времени.");
+    setFormStatus(available.length ? "" : "На этот день у специалиста нет свободного времени.");
   } catch (error) {
     if (sequence === slotRequest) setFormStatus(error.message, true);
   }
@@ -358,7 +358,7 @@ async function loadSlots() {
 function setFormDoctors(preferredDoctor) {
   const service = state.services.find(item => item.id === fields.service_id.value);
   const eligible = state.specialists.filter(item => service?.specialist_ids.includes(item.id));
-  selectOptions(fields.specialist_id, [["", "Выберите врача"], ...eligible.map(item => [item.id, item.name])]);
+  selectOptions(fields.specialist_id, [["", "Выберите специалиста"], ...eligible.map(item => [item.id, item.name])]);
   if (eligible.some(item => item.id === preferredDoctor)) fields.specialist_id.value = preferredDoctor;
   else if (eligible.length === 1) fields.specialist_id.value = eligible[0].id;
   loadSlots();
@@ -449,6 +449,8 @@ $("#doctor-layers").addEventListener("change", event => {
 $("#google-layer").addEventListener("change", () => { if (state) renderTimeline(); });
 $("#cancelled-layer").addEventListener("change", () => { if (state) renderTimeline(); });
 view.addEventListener("change", () => { if (state) renderTimeline(); });
-if (matchMedia("(max-width: 730px)").matches) view.value = "day";
-loadWeek();
+const requestedDay = new URLSearchParams(location.search).get("date");
+const validRequestedDay = /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) && !Number.isNaN(dateOf(requestedDay).valueOf());
+if (validRequestedDay || matchMedia("(max-width: 730px)").matches) view.value = "day";
+loadWeek(validRequestedDay ? requestedDay : undefined);
 setInterval(() => { if (selected && !dialog.open && !document.hidden) loadWeek(selected, true); }, 12_000);

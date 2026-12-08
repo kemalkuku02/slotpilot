@@ -13,6 +13,21 @@ specialists:
       3: [{start: "10:00", end: "20:00"}]
       4: [{start: "10:00", end: "20:00"}]
       5: [{start: "10:00", end: "18:00"}]
+  - id: maxim
+    name: "Максим"
+    schedule:
+      1: [{start: "12:00", end: "20:00"}]
+      2: [{start: "12:00", end: "20:00"}]
+      3: [{start: "12:00", end: "20:00"}]
+      5: [{start: "10:00", end: "18:00"}]
+      6: [{start: "10:00", end: "18:00"}]
+  - id: roman
+    name: "Роман"
+    schedule:
+      0: [{start: "11:00", end: "19:00"}]
+      2: [{start: "11:00", end: "19:00"}]
+      4: [{start: "11:00", end: "19:00"}]
+      5: [{start: "10:00", end: "18:00"}]
 services:
   - id: haircut
     name: "Мужская стрижка"
@@ -24,6 +39,31 @@ services:
     price: 1200
     duration_min: 30
     specialist_ids: [alex]
+  - id: haircut_and_beard
+    name: "Стрижка и оформление бороды"
+    price: 2600
+    duration_min: 90
+    specialist_ids: [alex, maxim, roman]
+  - id: clipper_cut
+    name: "Стрижка машинкой"
+    price: 1000
+    duration_min: 30
+    specialist_ids: [alex, maxim, roman]
+  - id: kids_cut
+    name: "Детская стрижка"
+    price: 1400
+    duration_min: 45
+    specialist_ids: [maxim, roman]
+  - id: hot_towel_shave
+    name: "Бритьё с горячим полотенцем"
+    price: 1500
+    duration_min: 45
+    specialist_ids: [maxim]
+  - id: styling
+    name: "Мытьё и укладка волос"
+    price: 800
+    duration_min: 30
+    specialist_ids: [alex, roman]
 red_flags:
   keywords: ["плохо себя чувствую", "аллергия", "кровотечение"]
   reply: "Пожалуйста, свяжитесь с администратором."

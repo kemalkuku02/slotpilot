@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ассистент · {{ business_name }}</title>
+  <script src="/slotpilot-assets/theme.js"></script>
+  <link rel="stylesheet" href="/slotpilot-assets/admin.css">
+  <link rel="stylesheet" href="/slotpilot-assets/assistant.css">
+  <script src="/slotpilot-assets/assistant.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <a class="brand" href="/admin"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">SlotPilot</span></a>
+      <nav class="navigation" aria-label="Разделы">
+        <a class="nav-link" href="/admin"><span class="nav-icon" aria-hidden="true">▤</span>Диалоги</a>
+        <a class="nav-link" href="/admin/team"><span class="nav-icon" aria-hidden="true">▦</span>Команда</a>
+        <a class="nav-link" href="/admin/calendar"><span class="nav-icon" aria-hidden="true">▣</span>Календарь</a>
+        <a class="nav-link" href="/admin/assistant" aria-current="page"><span class="nav-icon" aria-hidden="true">⌕</span>Ассистент</a>
+      </nav>
+    </aside>
+    <div class="page">
+      <header class="topbar">
+        <div class="breadcrumb">{{ business_name }} <span aria-hidden="true">/</span> <strong>Ассистент</strong></div>
+        <button type="button" class="btn theme-toggle" data-theme-toggle>Светлая тема</button>
+      </header>
+      <main class="workspace assistant">
+        <header class="page-head">
+          <div><h1>Подбор свободного времени</h1><p>Выберите услугу, чтобы найти ближайшие варианты с учётом расписания и записей.</p></div>
+        </header>
+        <form class="panel assistant-filters" id="slot-search">
+          <label>Услуга<select name="service" required disabled><option value="">Загружаем услуги…</option></select></label>
+          <label>Специалист<select name="specialist" disabled><option value="">Любой специалист</option></select></label>
+          <label>Период<select name="period">
+            <option value="7">Ближайшие 7 дней</option>
+            <option value="1">Сегодня</option>
+            <option value="14">Ближайшие 14 дней</option>
+          </select></label>
+          <button type="submit" class="btn primary" disabled>Найти время</button>
+        </form>
+        <p id="slot-status" class="muted" role="status"></p>
+        <section class="panel shortlist" id="shortlist" aria-label="Предложение клиенту" hidden>
+          <label for="offer-text">Предложение клиенту</label>
+          <textarea id="offer-text" rows="4" readonly></textarea>
+          <div class="offer-actions"><button type="button" class="btn primary" id="copy-offer">Скопировать текст</button>
+          <button type="button" class="btn" id="use-offer" hidden>В черновик диалога</button>
+          <button type="button" class="btn" id="clear-offer">Очистить</button></div>
+        </section>
+        <section id="slot-results" class="assistant-results" aria-label="Свободное время"></section>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

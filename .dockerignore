@@ -10,4 +10,5 @@ __pycache__
 *.log
 tests
 evals
+instance
 work

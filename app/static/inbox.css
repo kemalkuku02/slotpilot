@@ -90,3 +90,7 @@
   .thread-head .head-actions { width: 100%; }
   .thread-head .btn { font-size: 12px; }
 }
+
+.quick-replies, .profile-tools { display:flex; flex-wrap:wrap; gap:5px; margin-block:7px; }
+.quick-replies .btn { font-size: .83rem; padding: 4px 8px; }
+.profile-tools [aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
