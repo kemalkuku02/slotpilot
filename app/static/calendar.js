@@ -8,6 +8,7 @@ const submit = form.querySelector('button[type="submit"]');
 const view = $("#calendar-view");
 const hiddenDoctors = new Set();
 const eventByKey = new Map();
+const groupDialog = $("#group-dialog");
 const monthFormat = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
 let month, positioned;
 const displayDate = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
@@ -83,8 +84,10 @@ function minuteLabel(value) {
 
 function tone(id) {
   if (!id) return "google";
+  const index = state.specialists.findIndex(doctor => doctor.id === id);
+  if (index >= 0) return String(index % 8);
   const hash = Array.from(id).reduce((sum, char) => (sum * 31 + char.codePointAt(0)) >>> 0, 0);
-  return String(hash % 6);
+  return String(hash % 8);
 }
 
 function showRow(row) {
@@ -165,36 +168,79 @@ function visibleEventsForDay(day) {
   }).sort((a, b) => a.start - b.start || b.end - a.end);
 }
 
-function eventCard(event, position = "") {
-  const { row, start, end, imported, conflict, key } = event;
-  const title = imported ? row.title : row.client;
-  const hours = minuteLabel(start) + "–" + minuteLabel(end);
-  const label = title + ", " + hours + ", " + doctorName(row.specialist_id);
-  return `<button type="button" class="event-card ${end - start < 43 ? "short" : ""} ${conflict ? "conflict" : ""} ${row.status === "cancelled" ? "cancelled" : ""}"
-    data-event="${esc(key)}" data-tone="${tone(row.specialist_id)}" ${position}
-    aria-label="${esc(label)}" title="${esc(label)}"><strong>${esc(title)}</strong><small>${hours}</small></button>`;
+const plural = new Intl.PluralRules("ru");
+function eventCount(count) {
+  const word = { one: "событие", few: "события", many: "событий" }[plural.select(count)] || "событий";
+  return count + " " + word;
 }
 
-function timedCards(events) {
+function eventInfo(event) {
+  const { row, imported, start, end } = event;
+  const title = imported ? row.title : row.client;
+  const service = imported ? "Google Calendar" : state.services.find(item => item.id === row.service_id)?.name || row.service_id;
+  const hours = start === 0 && end === 1440 ? "Весь день" : minuteLabel(start) + "–" + minuteLabel(end);
+  const flag = event.conflict ? "Пересечение" : row.status === "cancelled" ? "Отменена" : "";
+  return { title, service, hours, flag };
+}
+
+function eventCard(event, position = "") {
+  const { title, service, hours, flag } = eventInfo(event);
+  const { row, start, end } = event;
+  const compact = end - start < 45;
+  const label = [hours, title, service, doctorName(row.specialist_id), flag].filter(Boolean).join(" · ");
+  return `<button type="button" class="event-card ${compact ? "short" : ""} ${event.conflict ? "conflict" : ""} ${row.status === "cancelled" ? "cancelled" : ""}"
+    data-event="${esc(event.key)}" data-tone="${tone(row.specialist_id)}" ${position} aria-label="${esc(label)}" title="${esc(label)}">
+    <span class="card-time">${compact ? minuteLabel(start) : hours}</span><strong>${esc(title)}</strong>
+  </button>`;
+}
+
+function dayAgenda(events) {
+  if (!events.length) return '<p class="calendar-empty">На этот день нет событий с выбранными фильтрами.</p>';
+  const entries = events.map(event => {
+    const { row } = event;
+    const { hours, title, service, flag } = eventInfo(event);
+    return `<button type="button" class="agenda-row ${row.status === "cancelled" ? "cancelled" : ""}" data-event="${esc(event.key)}" data-tone="${tone(row.specialist_id)}">
+      <span class="agenda-time">${hours}</span>
+      <span class="agenda-visit"><strong>${esc(title)}</strong><small>${esc(service)}</small></span>
+      <span class="agenda-doctor">${esc(doctorName(row.specialist_id))}${flag ? '<small class="agenda-flag">' + esc(flag) + '</small>' : ''}</span>
+      <span class="agenda-open" aria-hidden="true">›</span></button>`;
+  }).join("");
+  return '<div class="agenda-labels" aria-hidden="true"><span>Время</span><span>Клиент и услуга</span><span>Специалист</span></div>' + entries;
+}
+
+function groupAttributes(events) {
+  const keys = events.map(event => event.key);
+  return `aria-haspopup="dialog" aria-controls="group-dialog" data-group="${esc(JSON.stringify(keys))}"`;
+}
+
+function timedCards(events, firstMinute, lastMinute) {
   const groups = [];
-  let group;
   for (const event of events) {
-    if (!group || event.start >= group.end) {
-      group = { end: 0, lanes: [], cards: [] };
-      groups.push(group);
+    const last = groups.at(-1);
+    // Reserve enough height for a readable button, including very short imported events.
+    const bottom = Math.max(event.end, event.start + 26);
+    if (last && event.start < last.bottom) {
+      last.events.push(event);
+      last.bottom = Math.max(last.bottom, bottom);
+      last.end = Math.max(last.end, event.end);
+    } else {
+      groups.push({ events: [event], bottom, end: event.end });
     }
-    const lane = group.lanes.findIndex(end => end <= event.start);
-    const index = lane < 0 ? group.lanes.length : lane;
-    group.lanes[index] = Math.max(event.end, event.start + 24);
-    group.end = Math.max(group.end, group.lanes[index]);
-    group.cards.push({ event, index });
   }
-  return groups.flatMap(({ cards, lanes }) => cards.map(({ event, index }) => {
-    const top = event.start / 14.4;
-    const height = (event.end - event.start) / 14.4;
-    const width = 100 / lanes.length;
-    return eventCard(event, `style="--top:${top}%;--height:${height}%;--left:calc(${index * width}% + 2px);--width:${width}%"`);
-  })).join("");
+  return groups.map(({ events: items, end, bottom }) => {
+    const first = items[0];
+    const scale = 100 / (lastMinute - firstMinute);
+    const position = `style="--top:${(first.start - firstMinute) * scale}%;--height:${(Math.min(bottom, lastMinute) - first.start) * scale}%"`;
+    if (items.length === 1) return eventCard(first, position);
+    const hours = minuteLabel(first.start) + "–" + minuteLabel(end);
+    const label = eventCount(items.length);
+    const dots = [...new Set(items.map(item => tone(item.row.specialist_id)))].map(value =>
+      `<i data-tone="${value}"></i>`).join("");
+    return `<button type="button" class="event-card event-group ${end - first.start < 45 ? "short" : ""} ${items.some(item => item.conflict) ? "conflict" : ""}" ${position}
+      ${groupAttributes(items)} aria-label="${hours}, ${label}. Посмотреть события" title="${hours} · ${label}">
+      <span class="card-time">${end - first.start < 45 ? minuteLabel(first.start) : hours}</span>
+      <strong>${label} <span aria-hidden="true">›</span></strong><span class="group-tones" aria-hidden="true">${dots}</span></button>`;
+  }).join("");
 }
 
 function renderTimeline() {
@@ -202,7 +248,7 @@ function renderTimeline() {
   eventByKey.clear();
   const columns = days.map(day => {
     const events = visibleEventsForDay(day);
-    return { day, allDay: events.filter(event => event.start === 0 && event.end === 1440),
+    return { day, events, allDay: events.filter(event => event.start === 0 && event.end === 1440),
       timed: events.filter(event => event.start !== 0 || event.end !== 1440) };
   });
   const first = dateOf(days[0]);
@@ -211,30 +257,37 @@ function renderTimeline() {
     displayDate.format(first) + " — " + displayDate.format(last);
   const grid = $("#calendar-grid");
   const scroll = $("#calendar-scroll");
-  const scrollTop = scroll.scrollTop;
+  const periodKey = view.value + ":" + days[0];
+  const scrollTop = positioned === periodKey ? scroll.scrollTop : 0;
+  positioned = periodKey;
   grid.dataset.view = view.value;
-  grid.style.setProperty("--days", days.length);
-  const dayHeaders = days.map(day => `<div class="timeline-day ${day === selected ? "selected" : ""} ${day === state.today ? "today" : ""}">
-    <button type="button" data-day="${day}" aria-label="Открыть день: ${esc(weekday.format(dateOf(day)))}">
+  if (view.value === "day") {
+    replaceContent(grid, dayAgenda(columns[0].events), "data-event");
+    scroll.scrollTop = scrollTop;
+    return;
+  }
+  const timed = columns.flatMap(column => column.timed);
+  const firstHour = timed.reduce((hour, event) => Math.min(hour, Math.floor(event.start / 60)), 8);
+  const lastHour = timed.reduce((hour, event) => Math.max(hour, Math.ceil(event.end / 60)), 20);
+  grid.style.setProperty("--hours", lastHour - firstHour);
+  const dayHeaders = columns.map(({ day, events }) => `<div class="timeline-day ${day === selected ? "selected" : ""} ${day === state.today ? "today" : ""}">
+    <button type="button" data-day="${day}" aria-label="Открыть день: ${esc(weekday.format(dateOf(day)))}, ${eventCount(events.length)}">
       <span>${weekNames[weekdayIndex(day)]}</span><strong>${dateOf(day).getUTCDate()}</strong>
-    </button></div>`).join("");
+      <small>${events.length ? eventCount(events.length) : "—"}</small></button></div>`).join("");
   const allDay = columns.some(column => column.allDay.length) ? `<div class="timeline-row timeline-all-day">
     <span class="timeline-corner">Весь день</span>${columns.map(column => '<div class="all-day-cell">' +
-      column.allDay.map(event => eventCard(event)).join("") + "</div>").join("")}
+      (column.allDay.length > 1
+        ? `<button type="button" class="event-card event-group" ${groupAttributes(column.allDay)}><strong>${eventCount(column.allDay.length)} ›</strong></button>`
+        : column.allDay.map(event => eventCard(event)).join("")) + "</div>").join("")}
     </div>` : "";
-  const hours = Array.from({ length: 24 }, (_, hour) => '<span class="hour-label">' + minuteLabel(hour * 60) + '</span>').join("");
+  const hours = Array.from({ length: lastHour - firstHour }, (_, offset) =>
+    '<span class="hour-label">' + minuteLabel((firstHour + offset) * 60) + '</span>').join("");
   const timelines = columns.map(({ day, timed }) => `<div class="timeline-column ${day === selected ? "selected" : ""} ${weekdayIndex(day) >= 5 ? "weekend" : ""}"
-    aria-label="${esc(weekday.format(dateOf(day)))}">${timedCards(timed)}</div>`).join("");
+    aria-label="${esc(weekday.format(dateOf(day)))}">${timedCards(timed, firstHour * 60, lastHour * 60)}</div>`).join("");
   replaceContent(grid, `<div class="timeline-header"><div class="timeline-row">
       <span class="timeline-corner">Часы</span>${dayHeaders}</div>${allDay}</div>
     <div class="timeline-row"><div class="timeline-hours" aria-hidden="true">${hours}</div>${timelines}</div>`, "data-event");
-  if (!positioned) {
-    const hourHeight = grid.querySelector(".hour-label").offsetHeight;
-    scroll.scrollTop = 8 * hourHeight;
-    positioned = true;
-  } else {
-    scroll.scrollTop = scrollTop;
-  }
+  scroll.scrollTop = scrollTop;
 }
 
 function render() {
@@ -261,6 +314,7 @@ async function loadWeek(day, background = false) {
     const start = shiftDay(day, -weekdayIndex(day));
     const data = await request("/admin/api/calendar?start_date=" + start + "&end_date=" + shiftDay(start, 6));
     if (sequence !== weekRequest) return;
+    if (background && document.querySelector("dialog[open]")) return;
     if (background && selected && start === monday) day = selected;
     state = data;
     selected = day;
@@ -411,6 +465,7 @@ $("#cancel-event").addEventListener("click", async event => {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirmed: true }),
     });
     $("#event-dialog").close();
+    if (groupDialog.open) groupDialog.close();
     notify("Запись отменена.");
     await loadWeek(selected);
   } catch (error) {
@@ -421,7 +476,24 @@ $("#cancel-event").addEventListener("click", async event => {
 });
 
 $("#close-event").addEventListener("click", () => $("#event-dialog").close());
+$("#close-group").addEventListener("click", () => groupDialog.close());
+$("#group-events").addEventListener("click", event => {
+  const item = event.target.closest("[data-event]");
+  if (item) showEvent(item.dataset.event);
+});
 $("#calendar-grid").addEventListener("click", event => {
+  const group = event.target.closest("[data-group]");
+  if (group) {
+    const events = JSON.parse(group.dataset.group).map(key => eventByKey.get(key));
+    const first = events[0];
+    const lastMinute = events.reduce((end, item) => Math.max(end, item.end), first.end);
+    const hours = first.start === 0 && lastMinute === 1440 ? "Весь день" : minuteLabel(first.start) + "–" + minuteLabel(lastMinute);
+    $("#group-title").textContent = eventCount(events.length);
+    $("#group-date").textContent = weekday.format(dateOf(first.day)) + " · " + hours;
+    $("#group-events").innerHTML = dayAgenda(events);
+    groupDialog.showModal();
+    return;
+  }
   const item = event.target.closest("[data-event]");
   if (item) showEvent(item.dataset.event);
   else {
@@ -453,4 +525,4 @@ const requestedDay = new URLSearchParams(location.search).get("date");
 const validRequestedDay = /^\d{4}-\d{2}-\d{2}$/.test(requestedDay) && !Number.isNaN(dateOf(requestedDay).valueOf());
 if (validRequestedDay || matchMedia("(max-width: 730px)").matches) view.value = "day";
 loadWeek(validRequestedDay ? requestedDay : undefined);
-setInterval(() => { if (selected && !dialog.open && !document.hidden) loadWeek(selected, true); }, 12_000);
+setInterval(() => { if (selected && !document.querySelector("dialog[open]") && !document.hidden) loadWeek(selected, true); }, 12_000);

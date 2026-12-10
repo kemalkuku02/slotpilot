@@ -104,6 +104,13 @@
       </footer>
     </form>
   </dialog>
+  <dialog id="group-dialog" aria-labelledby="group-title" aria-describedby="group-date">
+    <header class="dialog-head">
+      <div><h2 id="group-title"></h2><p id="group-date" class="muted"></p></div>
+      <button type="button" class="btn" id="close-group" aria-label="Закрыть список событий" autofocus>×</button>
+    </header>
+    <div id="group-events"></div>
+  </dialog>
   <dialog id="event-dialog" aria-labelledby="event-title">
     <div class="event-dialog-content">
       <header class="dialog-head">
